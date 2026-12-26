@@ -17,17 +17,25 @@ Real-time sitting posture monitoring that combines **pressure sensors on a chair
 - Personal calibration, pressure map, timed alerts and CSV logging
 - Camera frames are processed in memory and are not saved
 
+## How it works
+
+Pressure sensors send data from the ESP32 over USB, MediaPipe extracts body angles from the camera, and a rule matrix with a Random Forest classifies the posture. Bad posture lasting 10 seconds raises an on-screen warning.
+
+**[Read the full explanation](docs/HOW_IT_WORKS.md):** wiring table, vision model, thresholds and alert logic.
+
 ## Run
 
-For live data, flash `firmware/esp32_fsr8/esp32_fsr8.ino` to an ESP32 and connect it over USB (115200 baud).
+Tested on Ubuntu 24.04 with Python 3.12.
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements_dashboard.txt
 python scripts/collect_synthetic_and_benchmark.py   # builds the classifier model
 python smart_posture_dashboard.py
 ```
 
-No hardware is needed to try it: choose a scenario from the **Demo** menu.
+For live data, flash `firmware/esp32_fsr8/esp32_fsr8.ino` to an ESP32, connect it over USB, then pick the port and press **Connect**. Without hardware, choose a scenario from the **Demo** menu.
 
 ## Structure
 
