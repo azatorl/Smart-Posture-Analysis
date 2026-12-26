@@ -1,0 +1,8 @@
+# Ubuntu 24.04 / Python 3.12 — bu sürümlerle test edildi
+PyQt5==5.15.11
+opencv-contrib-python-headless>=4.10   # "headless": PyQt5'in Qt eklentileriyle çakışmaz (opencv-python kullanma!)
+mediapipe==0.10.33
+numpy>=2.0
+scikit-learn==1.9.1                     # posture_rf.joblib bu sürümde sorunsuz yükleniyor
+joblib>=1.4
+pyserial>=3.5
