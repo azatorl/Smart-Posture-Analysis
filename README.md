@@ -4,6 +4,18 @@ Real-time sitting posture monitoring that combines **pressure sensors on a chair
 
 **ENG401 Interdisciplinary Engineering Design Project · İzmir Kâtip Çelebi University · Team project**
 
+![Office simulation: the user leans forward and the dashboard raises a warning](media/simulation.gif)
+
+*Simulation: the office footage is AI-generated and the dashboard runs on demo sensor data. The hunched section is repeated so the 10-second timer can finish. [MP4 version](media/simulation.mp4)*
+
+| Upright | Leaning forward |
+| --- | --- |
+| ![Upright posture](media/upright.jpg) | ![Hunched posture](media/hunched.jpg) |
+
+*AI-generated illustrations.*
+
+## Dashboard
+
 ![Dashboard running a demo scenario](media/dashboard_demo.png)
 
 *Dashboard in demo mode (simulated pressure data, camera off).*

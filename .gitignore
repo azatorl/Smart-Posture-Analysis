@@ -6,3 +6,4 @@ venv/
 *.joblib
 models/*.task
 data/
+!media/*
