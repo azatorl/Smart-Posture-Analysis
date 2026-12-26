@@ -1,1 +1,1 @@
-"""Akilli Durus Analizi ve Ergonomik Uyari Sistemi (Bilgisayar Muh. Modulu)."""
+"""Smart posture analysis and ergonomic alert system (computer engineering module)."""

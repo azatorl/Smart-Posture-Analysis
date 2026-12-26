@@ -1,4 +1,4 @@
-"""Ergonomik uyari yoneticisi, oturum istatistikleri ve mekatronik geri bildirim gonderici."""
+"""Ergonomic alert manager, session statistics and hardware feedback sender."""
 
 from dataclasses import dataclass
 from typing import Optional
@@ -41,13 +41,13 @@ class SessionStats:
     def ergonomic_score_pct(self) -> float:
         if self.active_sec <= 1e-6:
             return 100.0
-        # Ideal oturma tam puan, hafif risk yarim puan, kotu durus 0 puan
+        # Ideal sitting scores full points, slight risk half, bad posture 0
         weighted = self.ok_sec + 0.5 * self.risky_sec
         return max(0.0, min(100.0, 100.0 * weighted / self.active_sec))
 
 
 class AlertManager:
-    """Ihlal suresini izler ve yalniz durum degisimlerinde donanima komut yollar."""
+    """Tracks violation time and sends commands to the hardware only on state changes."""
 
     def __init__(
         self,

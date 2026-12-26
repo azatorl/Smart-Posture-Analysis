@@ -1,4 +1,4 @@
-"""Akilli Durus Analizi ve Ergonomik Uyari Sistemi - Tum Modlar Birlesik Canli Uygulama."""
+"""Smart posture analysis and ergonomic alert system: live application combining all modes."""
 
 import argparse
 import csv
@@ -37,45 +37,45 @@ MOCK_KEYS = {
 
 WEIGHT_PRESETS = (1.00, 0.45, 1.80)  # ~75 kg, ~45 kg, ~115 kg
 CAMERA_MODES = ("auto", "front", "diagonal_45", "side_90")
-WINDOW_NAME = "Akilli Durus Analizi (IKCU)"
+WINDOW_NAME = "Smart Posture Analysis (IKCU)"
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Akilli Durus Analizi Sistemi (Tum Modlar)")
-    parser.add_argument("--camera", type=int, default=0, help="Webcam indeksi (varsayilan: 0)")
+    parser = argparse.ArgumentParser(description="Smart Posture Analysis (all modes)")
+    parser.add_argument("--camera", type=int, default=0, help="Webcam index (default: 0)")
     parser.add_argument(
         "--camera-mode",
         choices=CAMERA_MODES,
         default="auto",
-        help="Kamera yerlesim acisi (varsayilan: auto)",
+        help="Camera placement angle (default: auto)",
     )
-    parser.add_argument("--mirror", action="store_true", help="Goruntuyu yatay cevir")
-    parser.add_argument("--clahe", action="store_true", help="Dusuk isikta CLAHE aktif et")
+    parser.add_argument("--mirror", action="store_true", help="Mirror the image")
+    parser.add_argument("--clahe", action="store_true", help="Enable CLAHE in low light")
     parser.add_argument(
         "--serial-port",
         type=str,
         default="auto",
-        help="Mekatronik COM portu ('auto'=otomatik tara, yoksa Mock ac; orn. COM3)",
+        help="Sensor serial port ('auto' scans, falls back to mock; e.g. COM3)",
     )
-    parser.add_argument("--no-sensor", action="store_true", help="Basinc sensoru olmadan sadece kamera calistir")
+    parser.add_argument("--no-sensor", action="store_true", help="Run camera only, without pressure sensors")
     parser.add_argument(
         "--mock-scenario",
         choices=tuple(MockSensorProvider.SCENARIOS.keys()),
         default="ideal",
-        help="Donanim yokken kullanilacak mock basinc senaryosu",
+        help="Mock pressure scenario to use without hardware",
     )
     parser.add_argument(
         "--mock-weight-scale",
         type=float,
         default=1.0,
-        help="Mock basinc olcegi (orn. 0.45=45kg, 1.80=115kg simule eder)",
+        help="Mock pressure scale (e.g. 0.45 = 45 kg, 1.80 = 115 kg)",
     )
-    parser.add_argument("--threshold-sec", type=float, default=10.0, help="Uyari sure esigi (sn)")
-    parser.add_argument("--model-path", type=Path, default=MODELS_DIR / "posture_rf.joblib", help="Egitilmis ML modeli")
-    parser.add_argument("--log-csv", type=Path, default=None, help="Anonim ozellik vektoru CSV kayit yolu (goruntu kaydedilmez)")
-    parser.add_argument("--sound", action="store_true", help="Uyarida PC sesli ikaz ver")
-    parser.add_argument("--headless", action="store_true", help="Pencere acmadan konsol modunda calis")
-    parser.add_argument("--max-frames", type=int, default=0, help="Test amacli N kare sonra cik (0=sinirsiz)")
+    parser.add_argument("--threshold-sec", type=float, default=10.0, help="Alert duration threshold (s)")
+    parser.add_argument("--model-path", type=Path, default=MODELS_DIR / "posture_rf.joblib", help="Trained ML model")
+    parser.add_argument("--log-csv", type=Path, default=None, help="CSV path for anonymous feature logging (no images saved)")
+    parser.add_argument("--sound", action="store_true", help="Beep on the PC when alerting")
+    parser.add_argument("--headless", action="store_true", help="Run in console mode without a window")
+    parser.add_argument("--max-frames", type=int, default=0, help="Exit after N frames, for testing (0 = unlimited)")
     return parser
 
 
@@ -103,7 +103,7 @@ def _init_sensor(
                 f"serial:{chosen_port}",
             )
         except Exception:
-            # Explicit COM port verilmediyse veya donanim mesgulse guvenle Mock'a dus
+            # Fall back to mock safely if no COM port was given or the device is busy
             if serial_port_arg and serial_port_arg.lower() != "auto":
                 raise
 
@@ -167,7 +167,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not cap.isOpened():
         if sensor is not None:
             sensor.close()
-        raise RuntimeError(f"Kamera acilamadi (index={cfg.camera_index})")
+        raise RuntimeError(f"Could not open camera (index={cfg.camera_index})")
 
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.frame_width)
@@ -264,7 +264,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 if isinstance(sensor, SerialSensorClient):
                     sensor_status_txt = sensor.status_text + (" [T]" if pressure_proc.has_tare else "")
                 elif reading is not None and pressure_proc.has_tare:
-                    sensor_status_txt = f"Kaynak: {reading.source} [T]"
+                    sensor_status_txt = f"Source: {reading.source} [T]"
 
                 decision = classifier.predict(
                     neck_deg=n_smooth,
@@ -340,7 +340,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         nxt = (CAMERA_MODES.index(active_camera_mode) + 1) % len(CAMERA_MODES)
                         active_camera_mode = CAMERA_MODES[nxt]
                     elif key == ord("m"):
-                        # Mock <-> Yalniz Kamera <-> Auto Serial canli gecis
+                        # Live switching: Mock <-> camera only <-> auto serial
                         if sensor is not None:
                             sensor.close()
                         pressure_proc.reset_smoothing()

@@ -1,4 +1,4 @@
-"""Basinc sensoru verisi okuma (Seri Port / Mock), kilo bagimsiz oranlar ve sifira bolme korumasi."""
+"""Pressure sensor input (serial port / mock), weight-independent ratios and divide-by-zero protection."""
 
 from dataclasses import dataclass
 import json
@@ -18,11 +18,11 @@ except ImportError:  # pragma: no cover
     list_ports = None
 
     class SerialException(OSError):
-        """pyserial olmadiginda yedek seri hata sinifi."""
+        """Backup serial error class for when pyserial is not installed."""
 
 
 def find_serial_port() -> Optional[str]:
-    """Bagli bir Arduino/ESP32/USB-UART mekatronik portunu otomatik arar."""
+    """Automatically looks for a connected Arduino/ESP32/USB-UART port."""
     if list_ports is None:
         return None
     keywords = ("usb", "uart", "ch340", "cp210", "ftdi", "arduino", "esp", "silicon")
@@ -39,7 +39,7 @@ EPSILON = 1e-6
 
 @dataclass(frozen=True)
 class PressureReading:
-    """Koltuk ve sirtlik basinc sensorlerinin normalize (0-100+) olcumleri."""
+    """Normalized (0-100+) readings of the seat and backrest pressure sensors."""
 
     fl: float
     fr: float
@@ -77,7 +77,7 @@ class PressureReading:
 
 @dataclass(frozen=True)
 class PressureFeatures:
-    """Kilo bagimsiz fuzyon ve ML siniflandirici icin turetlen oransal basinc metrikleri."""
+    """Weight-independent pressure ratio metrics derived for fusion and the ML classifier."""
 
     seat_occupied: bool
     total_seat_pressure: float
@@ -105,7 +105,7 @@ def _clamp_pct(value: Any, scale_to_pct: float = 1.0) -> float:
 
 
 def _resolve_scale(raw_values: Sequence[Any], unit: Optional[str] = None) -> float:
-    """unit alani veya maksimum ham ADC buyuklugune gore [0, 100] olcegini belirler."""
+    """Chooses the [0, 100] scale from the unit field or the largest raw ADC value."""
     u = (unit or "").strip().lower()
     if u == "adc10":
         return 100.0 / 1023.0
@@ -128,7 +128,7 @@ def parse_sensor_json(
     now_sec: Optional[float] = None,
     source: str = "serial",
 ) -> Optional[PressureReading]:
-    """Mekatronik UART JSON satirini parse eder. Hem ic-ice hem duz (s1..s4) semayi destekler."""
+    """Parses a UART JSON line. Supports both nested and flat (s1..s4) layouts."""
     text = raw_line.strip()
     if not text:
         return None
@@ -196,7 +196,7 @@ def parse_sensor_line(
     now_sec: Optional[float] = None,
     source: str = "serial",
 ) -> Optional[PressureReading]:
-    """JSON (ic-ice/duz) veya CSV (4 ya da 6 sutun) seri port satirini parse eder."""
+    """Parses a serial line in JSON (nested/flat) or CSV (4 or 6 columns)."""
     text = raw_line.strip()
     if not text:
         return None
@@ -233,7 +233,7 @@ def compute_pressure_features(
     reading: Optional[PressureReading],
     min_occupied_total: float = 15.0,
 ) -> PressureFeatures:
-    """Sifira bolme korumali Asimetri Indeksi, bagil sirt/oturma orani ve dinamik doluluk analizi."""
+    """Asymmetry index, relative back/seat ratio and dynamic occupancy, protected against divide-by-zero."""
     if reading is None:
         return PressureFeatures(
             seat_occupied=False,
@@ -282,7 +282,7 @@ def compute_pressure_features(
 
 
 class PressureSignalProcessor:
-    """6 basinc kanali icin bos koltuk darasi (tare) ve kanal bazli EMA yumusatma uygular."""
+    """Applies empty-seat tare and per-channel EMA smoothing to the 6 pressure channels."""
 
     CHANNELS = ("fl", "fr", "rl", "rr", "back_upper", "back_lower")
 
@@ -299,7 +299,7 @@ class PressureSignalProcessor:
             flt.reset()
 
     def set_tare(self, reading: PressureReading) -> None:
-        """Bos koltuktaki minder on-yukunu sifirlama ofseti olarak kaydeder."""
+        """Stores the empty-seat cushion preload as a zero offset."""
         for ch in self.CHANNELS:
             self._tare_offsets[ch] = max(0.0, float(getattr(reading, ch)))
         self.has_tare = True
@@ -354,7 +354,7 @@ class PressureSignalProcessor:
 
 
 class SerialSensorClient:
-    """Mekatronik mikrodenetleyici ile cift yonlu JSON/CSV UART haberlesmesi ve otomatik yeniden baglanti."""
+    """Two-way JSON/CSV UART communication with the microcontroller, with automatic reconnect."""
 
     def __init__(
         self,
@@ -463,7 +463,7 @@ class SerialSensorClient:
 
 
 class MockSensorProvider:
-    """Donanim bagli degilken farkli agirlik ve duruslar icin senaryo ureteci."""
+    """Scenario generator for different weights and postures when no hardware is connected."""
 
     SCENARIOS = {
         "ideal": (30.0, 30.0, 42.0, 41.0, 22.0, 34.0),

@@ -1,4 +1,4 @@
-"""Mekatronik ekibi olmadan UART/JSON veri akisini simule eden ornek yardimci betik."""
+"""Example helper script that simulates the UART/JSON data stream without the hardware."""
 
 import json
 import sys

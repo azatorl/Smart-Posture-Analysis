@@ -1,20 +1,20 @@
-// ENG401 - 8 Kanal FSR406 USB Serial Okuma Kodu (Wi-Fi Kapalı)
+// ENG401 - 8-channel FSR406 reader over USB serial (Wi-Fi off)
 const int NUM_SENSORS = 8;
 const int sensorPins[NUM_SENSORS] = {
-  32, 33, 34, 35, // Koltuk: S1, S2, S3, S4
-  4, 13, 14, 27   // Sırt:   B1, B2, B3, B4 (B4 takılı değilse 0 okur)
+  32, 33, 34, 35, // Seat: S1, S2, S3, S4
+  4, 13, 14, 27   // Back:   B1, B2, B3, B4 (B4 reads 0 if not fitted)
 };
 
 const char* sensorNames[NUM_SENSORS] = {
   "S1", "S2", "S3", "S4", "B1", "B2", "B3", "B4"
 };
 
-const int SAMPLES = 8; // Gürültü filtreleme için ortalama örnek sayısı
+const int SAMPLES = 8; // samples averaged to filter noise
 
 void setup() {
   Serial.begin(115200);
-  analogReadResolution(12);       // 0 - 4095 çözünürlük
-  analogSetAttenuation(ADC_11db); // 0 - ~3.3V tam aralık ölçüm
+  analogReadResolution(12);       // 0 - 4095 resolution
+  analogSetAttenuation(ADC_11db); // 0 - ~3.3V full-range measurement
   delay(500);
 }
 
@@ -35,5 +35,5 @@ void loop() {
     if (i < NUM_SENSORS - 1) Serial.print(",");
   }
   Serial.println("}");
-  delay(100); // 10 Hz veri akışı
+  delay(100); // about 10 Hz data stream
 }

@@ -1,9 +1,9 @@
-"""Bağımlılıksız (yalnızca PyQt5 + numpy) gerçek-3B ergonomik ofis koltuğu.
+"""Dependency-free (only PyQt5 + numpy) true-3D ergonomic office chair.
 
-- Model: parça parça poligon ağı (sırtlık, minder, kolçaklar, yükseklik mekanizması, yıldız ayak + tekerlekler).
-- Render: perspektif projeksiyon, geri yüz eleme, Lambert gölgeleme, yer gölgesi, derinliğe göre sıralama.
-- Isı haritası: minder üstü ve sırtlık ön yüzüne perspektif-doğru oturan doku (QTransform.quadToQuad).
-- Etkileşim: sürükle = döndür, tekerlek = yakınlaştır, tıkla = parça seç, çift tıkla = görünümü sıfırla.
+- Model: part-by-part polygon mesh (backrest, cushion, armrests, height mechanism, star base + wheels).
+- Render: perspective projection, back-face culling, Lambert shading, ground shadow, depth sorting.
+- Heat map: perspective-correct texture on the seat top and backrest front (QTransform.quadToQuad).
+- Interaction: drag = rotate, wheel = zoom, click = select part, double-click = reset view.
 """
 import math
 from collections import deque
@@ -32,15 +32,15 @@ def heat(v, alpha=255):
 
 
 PART_INFO = {
-    "back": "Sırtlık — file yüzey, bel desteği. Sensörler: B1–B4 (GPIO 4, 13, 14, 27).",
-    "seat": "Oturma minderi — Sensörler: S1–S4 (GPIO 32, 33, 34, 35).",
-    "arms": "Kolçaklar — sensör yok.",
-    "lift": "Yükseklik mekanizması — gaz pistonu, sensör yok.",
-    "base": "Yıldız ayak ve tekerlekler — sensör yok.",
+    "back": "Backrest: mesh surface, lumbar support. Sensors: B1–B4 (GPIO 4, 13, 14, 27).",
+    "seat": "Seat cushion. Sensors: S1–S4 (GPIO 32, 33, 34, 35).",
+    "arms": "Armrests: no sensors.",
+    "lift": "Height mechanism: gas lift, no sensors.",
+    "base": "Star base and casters: no sensors.",
 }
-HINT = "Sürükle: döndür  ·  Tekerlek: yakınlaştır  ·  Parçaya tıkla: bilgi"
+HINT = "Drag: rotate  ·  Wheel: zoom  ·  Click a part: info"
 
-# model sabitleri (cm)
+# model constants (cm)
 SEAT_X, SEAT_Z0, SEAT_Z1, SEAT_Y0, SEAT_Y1 = 24.0, -22.0, 24.0, 44.0, 52.0
 BACK_W, BACK_H, BACK_T, BACK_TILT = 22.0, 58.0, 4.0, math.radians(10)
 BACK_O = np.array([0.0, 58.0, -23.0])
@@ -75,7 +75,7 @@ class _Model:
     def face(self, g, pts, col, center, tex=None, tex_corners=None):
         pts = np.asarray(pts, float)
         n = np.zeros(3)
-        for i in range(len(pts)):                       # Newell normali
+        for i in range(len(pts)):                       # Newell normal
             a, b = pts[i], pts[(i + 1) % len(pts)]
             n += [(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]), (a[0] - b[0]) * (a[1] + b[1])]
         n /= (np.linalg.norm(n) + 1e-12)
@@ -110,7 +110,7 @@ def build_model():
     WHITE, WHITE2 = (250, 250, 252), (244, 245, 248)
     ALU, ALU2, DARK, LIFT = (204, 210, 219), (170, 178, 190), (52, 58, 70), (150, 159, 172)
 
-    # --- taban: göbek, 5 kol, tekerlekler
+    # --- base: hub, 5 arms, wheels
     g = m.group("hub", "base"); m.cyl(g, 0, 0, 5.5, 6, 12, ALU2, 18)
     for k in range(5):
         a = math.radians(72 * k)
@@ -130,19 +130,19 @@ def build_model():
         m.extrude(g, ring, tt * 2.4, DARK)
         m.cyl(g, d[0] * 36, d[2] * 36, 1.0, 6.2, 9.0, ALU2, 8)
 
-    # --- yükseklik mekanizması
+    # --- height mechanism
     g = m.group("lift", "lift"); m.cyl(g, 0, 0, 2.9, 11, 40, LIFT, 18)
     g = m.group("sleeve", "lift"); m.cyl(g, 0, 0, 3.9, 24, 38, DARK, 18)
     g = m.group("plate", "lift"); m.box(g, (0, 41.5, 0), (30, 3, 26), ALU2)
     g = m.group("lever", "lift"); m.box(g, (19, 40.5, 4), (10, 1.6, 2.2), DARK)
 
-    # --- oturma minderi (dokulu üst yüz)
+    # --- seat cushion (textured top face)
     g = m.group("seat", "seat")
     ring = [(x, SEAT_Y0, z) for x, z in _rounded_rect(-SEAT_X, SEAT_X, SEAT_Z0, SEAT_Z1, 9, 9, 6)]
     cor = [(-SEAT_X, SEAT_Y1, SEAT_Z0), (SEAT_X, SEAT_Y1, SEAT_Z0), (SEAT_X, SEAT_Y1, SEAT_Z1), (-SEAT_X, SEAT_Y1, SEAT_Z1)]
     m.extrude(g, ring, (0, SEAT_Y1 - SEAT_Y0, 0), WHITE, "seat", cor)
 
-    # --- sırtlık: braketler, çerçeve+file (dokulu ön yüz), başlık
+    # --- backrest: brackets, frame + mesh (textured front face), headrest
     ex, ev = np.array([1.0, 0, 0]), np.array([0, math.cos(BACK_TILT), -math.sin(BACK_TILT)])
     nf = np.array([0, math.sin(BACK_TILT), math.cos(BACK_TILT)])
     P = lambda u, v, off=0.0: BACK_O + ex * u + ev * v + nf * off
@@ -159,14 +159,14 @@ def build_model():
     ring = [P(u, v, -3.0) for u, v in _rounded_rect(-12, 12, BACK_H + 7, BACK_H + 21, 6, 6, 6)]
     m.extrude(g, ring, nf * 3.4, WHITE2)
 
-    # --- kolçaklar
+    # --- armrests
     for s in (-1, 1):
         g = m.group(f"arm{s}", "arms")
         m.box(g, (s * 27.2, 59, -2), (3.0, 30, 4.6), ALU)
         m.box(g, (s * 26.0, 46, -2), (5.0, 3.0, 4.6), ALU2)
         m.box(g, (s * 27.2, 75.6, 4), (7.2, 3.2, 28), WHITE2)
 
-    # --- sensör ve doku noktaları
+    # --- sensor and texture points
     sp = {}
     for k, (x, z) in SENS_SEAT.items():
         sp[k] = (m.vert((x, SEAT_Y1 + 0.3, z)), np.array([0, 1.0, 0]))
@@ -199,7 +199,7 @@ class Chair3D(QWidget):
         self._tex = None
         self._rebuild_tex()
 
-    # ----------------------------------------------------------------- veri
+    # ----------------------------------------------------------------- data
     def set_live(self, live):
         self.live = live
         if not live:
@@ -278,7 +278,7 @@ class Chair3D(QWidget):
         self._tex = {"seat": self._make_tex("seat"), "back": self._make_tex("back")}
         self.update()
 
-    # ----------------------------------------------------------------- projeksiyon
+    # ----------------------------------------------------------------- projection
     def _view(self):
         a, e = math.radians(self.yaw), math.radians(self.pitch)
         self._ca, self._sa, self._ce, self._se = math.cos(a), math.sin(a), math.cos(e), math.sin(e)
@@ -298,7 +298,7 @@ class Chair3D(QWidget):
     def _rotn(self, n):
         return np.stack([n[:, 0] * self._ca + n[:, 2] * self._sa, n[:, 1], -n[:, 0] * self._sa + n[:, 2] * self._ca], 1)
 
-    # ----------------------------------------------------------------- çizim
+    # ----------------------------------------------------------------- drawing
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.TextAntialiasing)
@@ -307,7 +307,7 @@ class Chair3D(QWidget):
 
         sx, sy, depth = self._view()
         pt = lambda i: QPointF(sx[i], sy[i])
-        # yer gölgesi
+        # ground shadow
         for k, ring in enumerate(self.shadow_idx):
             p.setBrush(QColor(28, 28, 30, 15 + 4 * k)); p.drawPolygon(QPolygonF([pt(i) for i in ring]))
 
@@ -323,7 +323,7 @@ class Chair3D(QWidget):
         L = np.array([-0.35, 0.55, 0.75]); L /= np.linalg.norm(L)
         light = 0.56 + 0.44 * np.clip(n1[:, 0] * L[0] + ncam_y * L[1] + ncam_z * L[2], 0, 1)
 
-        # grupları uzaktan yakına sırala
+        # sort groups from far to near
         order = []
         for g in self.model.groups:
             c = np.mean(g["pts"], axis=0) - np.array([0.0, tgt_y, 0.0])
@@ -346,7 +346,7 @@ class Chair3D(QWidget):
                     p.setBrush(col); p.setPen(QPen(col, 0.8))
                     p.drawPolygon(poly)
                 self._hit.append((g["part"], poly))
-        # seçim / üzerine gelme vurgusu
+        # selection / hover highlight
         for part, poly in self._hit:
             if part == self.sel or part == self.hover:
                 a = 70 if part == self.sel else 35
@@ -400,9 +400,9 @@ class Chair3D(QWidget):
     def _draw_note(self, p):
         note = None
         if not self.live:
-            note = "Sensör bekleniyor"
+            note = "Waiting for sensors"
         elif sum(self.values.values()) < 0.02:
-            note = "Tüm sensörler %0 — koltuk boş"
+            note = "All sensors 0%: seat empty"
         if not note:
             return
         f = QFont(self.font()); f.setPixelSize(14); f.setBold(True); p.setFont(f)
@@ -411,7 +411,7 @@ class Chair3D(QWidget):
         p.setPen(QPen(QColor("#d1d1d6"), 1)); p.setBrush(QColor(255, 255, 255, 245)); p.drawRoundedRect(r, 16, 16)
         p.setPen(QColor("#3a3a3c")); p.drawText(r, Qt.AlignCenter, note)
 
-    # ----------------------------------------------------------------- etkileşim
+    # ----------------------------------------------------------------- interaction
     def _part_at(self, pos):
         for part, poly in reversed(self._hit):
             if poly.containsPoint(QPointF(pos), Qt.OddEvenFill):
@@ -462,7 +462,7 @@ class Chair3D(QWidget):
 
 
 class PressureScale(QWidget):
-    """Basınç renk skalası: Düşük → Orta → Yüksek."""
+    """Pressure color scale: low -> medium -> high."""
     def __init__(self):
         super().__init__()
         self.setFixedHeight(40)
@@ -477,7 +477,7 @@ class PressureScale(QWidget):
         f = QFont(self.font()); f.setPixelSize(12); p.setFont(f); p.setPen(QColor("#48484a"))
         p.drawText(QRectF(0, 3, x0 - 6, 22), Qt.AlignRight | Qt.AlignVCenter, "%0")
         p.drawText(QRectF(x1 + 6, 3, 58, 22), Qt.AlignLeft | Qt.AlignVCenter, "%100")
-        p.drawText(QRectF(x0, 22, 70, 16), Qt.AlignLeft, "Düşük")
+        p.drawText(QRectF(x0, 22, 70, 16), Qt.AlignLeft, "Low")
         p.drawText(QRectF((x0 + x1) / 2 - 35, 22, 70, 16), Qt.AlignCenter, "Orta")
-        p.drawText(QRectF(x1 - 70, 22, 70, 16), Qt.AlignRight, "Yüksek")
+        p.drawText(QRectF(x1 - 70, 22, 70, 16), Qt.AlignRight, "High")
         p.end()

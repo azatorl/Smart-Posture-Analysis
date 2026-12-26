@@ -1,4 +1,4 @@
-"""Geometrik durus acisi hesaplamalari, kamera bakis acisi tahmini ve boy/mesafe bagimsiz normalizasyon."""
+"""Geometric posture angle calculations, camera view estimation and height/distance-independent normalization."""
 
 from dataclasses import dataclass
 import math
@@ -12,10 +12,10 @@ from .pose_detector import LandmarkPoint
 class GeometricMetrics:
     pose_valid: bool
     camera_view: str                    # "front" | "diagonal_45" | "side_90" | "unknown"
-    camera_angle_deg: Optional[float]   # 0 = Tam On, 45 = Capraz, 90 = Tam Yan Profil
-    camera_view_label: str              # Orn: "ON BAKIS (~12 deg)" | "CAPRAZ (SAG ~45 deg)" | "YAN PROFIL (SOL YON ~86 deg)"
+    camera_angle_deg: Optional[float]   # 0 = full front, 45 = diagonal, 90 = full side view
+    camera_view_label: str              # e.g. "FRONT VIEW (~12 deg)" | "DIAGONAL (RIGHT ~45 deg)" | "SIDE VIEW (LEFT ~86 deg)"
     dominant_side: str                  # "left" | "right" | "both" | "unknown"
-    facing_sign: float                  # +1.0 (sag) | -1.0 (sol) | 0.0 (tam on)
+    facing_sign: float                  # +1.0 (right) | -1.0 (left) | 0.0 (full front)
     neck_angle_deg: Optional[float]
     torso_angle_deg: Optional[float]
     shoulder_tilt_deg: Optional[float]
@@ -23,7 +23,7 @@ class GeometricMetrics:
     torso_length_px: Optional[float]
     shoulder_to_torso_ratio: Optional[float]
     body_visibility_pct: float
-    visibility_status: str              # "NET" | "KISMI" | "ALGILANMADI"
+    visibility_status: str              # "CLEAR" | "PARTIAL" | "NOT DETECTED"
 
 
 def _vec2_angle_deg(v1: Tuple[float, float], v2: Tuple[float, float]) -> Optional[float]:
@@ -122,7 +122,7 @@ def _estimate_camera_azimuth(
     min_visibility: float,
     nominal_shoulder_to_torso_ratio: float,
 ) -> Tuple[float, Optional[float], float]:
-    """3B omuz vektoru ve 2B perspektif kisalma oranindan [0, 90] kamera acisini ve bakis yonunu hesaplar."""
+    """Computes the camera angle in [0, 90] and the facing direction from the 3D shoulder vector and 2D foreshortening."""
     ls_img, rs_img = image_lms[idx.LEFT_SHOULDER], image_lms[idx.RIGHT_SHOULDER]
     both_shoulders_vis = min(ls_img.visibility, rs_img.visibility) >= min_visibility
 
@@ -149,12 +149,12 @@ def _estimate_camera_azimuth(
         dz_w = ls_w.z - rs_w.z
         if math.hypot(dx_w, dz_w) > 1e-4:
             theta_3d = math.degrees(math.atan2(abs(dz_w), abs(dx_w)))
-            # Sag-el kurali: (L - R) x (0, -1, 0) -> fwd_x = dz_w
+            # Right-hand rule: (L - R) x (0, -1, 0) -> fwd_x = dz_w
             fwd_x = dz_w
             if abs(fwd_x) > 0.02:
                 dir_sign_3d = 1.0 if fwd_x > 0.0 else -1.0
 
-    # Iki olcumu guvenilirliklerine gore birlestir
+    # Combine the two measurements according to their reliability
     if theta_3d is not None and theta_2d is not None:
         if both_shoulders_vis:
             camera_angle_deg = 0.65 * theta_3d + 0.35 * theta_2d
@@ -169,7 +169,7 @@ def _estimate_camera_azimuth(
 
     camera_angle_deg = max(0.0, min(90.0, camera_angle_deg))
 
-    # Bakis yonu: +1.0 (sag), -1.0 (sol)
+    # Facing direction: +1.0 (right), -1.0 (left)
     dominant = _choose_dominant_side(image_lms)
     ear_i = idx.LEFT_EAR if dominant == "left" else idx.RIGHT_EAR
     sh_i = idx.LEFT_SHOULDER if dominant == "left" else idx.RIGHT_SHOULDER
@@ -192,12 +192,12 @@ def _format_camera_view(
     diagonal_min_deg: float = 20.0,
     side_min_deg: float = 65.0,
 ) -> Tuple[str, str]:
-    dir_txt = "SAG" if facing_sign >= 0.0 else "SOL"
+    dir_txt = "RIGHT" if facing_sign >= 0.0 else "LEFT"
     if camera_angle_deg < diagonal_min_deg:
-        return "front", f"ON BAKIS (~{camera_angle_deg:.0f} deg)"
+        return "front", f"FRONT VIEW (~{camera_angle_deg:.0f} deg)"
     if camera_angle_deg < side_min_deg:
-        return "diagonal_45", f"CAPRAZ ({dir_txt} ~{camera_angle_deg:.0f} deg)"
-    return "side_90", f"YAN PROFIL ({dir_txt} YON ~{camera_angle_deg:.0f} deg)"
+        return "diagonal_45", f"DIAGONAL ({dir_txt} ~{camera_angle_deg:.0f} deg)"
+    return "side_90", f"SIDE VIEW ({dir_txt} ~{camera_angle_deg:.0f} deg)"
 
 
 def _compute_body_visibility(
@@ -235,10 +235,10 @@ def _compute_body_visibility(
     score = max(0.0, min(100.0, score))
 
     if not pose_valid:
-        return score, "ALGILANMADI"
+        return score, "NOT DETECTED"
     if score >= clear_pct_threshold and neck_available and torso_available:
-        return score, "NET"
-    return score, "KISMI"
+        return score, "CLEAR"
+    return score, "PARTIAL"
 
 
 def _compute_3d_diagonal_metrics(
@@ -248,7 +248,7 @@ def _compute_3d_diagonal_metrics(
     frame_height: int,
     min_visibility: float,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], str]:
-    """On ve capraz kamera modunda 3B boyun, 3B govde ve 2B omuz simetri acilarini hesaplar."""
+    """Computes 3D neck, 3D torso and 2D shoulder symmetry angles for front and diagonal camera modes."""
     ls_img, rs_img = image_lms[idx.LEFT_SHOULDER], image_lms[idx.RIGHT_SHOULDER]
     lh_img, rh_img = image_lms[idx.LEFT_HIP], image_lms[idx.RIGHT_HIP]
     le_img, re_img = image_lms[idx.LEFT_EAR], image_lms[idx.RIGHT_EAR]
@@ -308,11 +308,11 @@ def _compute_3d_diagonal_metrics(
         f_comp = dv[0] * fwd_x + dv[2] * fwd_z
         u_comp = -dv[1]
         protract_deg = math.degrees(math.atan2(f_comp, u_comp))
-        # BlazePose 3D on/capraz kamerada dik oturusta dahi kulak-omuz hattinda
-        # ~14 deg dogal ofset uretir; olu-bolge ile dengelenir.
+        # With front/diagonal cameras BlazePose 3D gives a natural ~14 deg ear-shoulder offset
+        # even when sitting upright; a dead zone compensates for it.
         protract_adj = max(0.0, protract_deg - 14.0) if protract_deg > 0.0 else protract_deg
 
-        # Kafayi one/asagi egme (burun - kulak pitch acisi): cenenin inmesini 90 deg beklemeden yakalar
+        # Head tilt forward/down (nose-ear pitch): catches the chin dropping without waiting for 90 deg
         head_pitch_deg: Optional[float] = None
         if image_lms[idx.NOSE].visibility >= min_visibility:
             hv = (
@@ -324,7 +324,7 @@ def _compute_3d_diagonal_metrics(
             h_down = hv[1]
             head_pitch_deg = math.degrees(math.atan2(h_down, h_fwd))
 
-        # 2B on kamera bas dusus acisi (monokuler 3B z belirsizliginden etkilenmez)
+        # 2D front-camera head drop angle (not affected by monocular 3D z uncertainty)
         pitch_2d_front: Optional[float] = None
         if image_lms[idx.NOSE].visibility >= min_visibility:
             ear_ys = [
@@ -406,13 +406,13 @@ def compute_geometric_metrics(
     side_view_min_deg: float = 65.0,
     clear_visibility_pct: float = 75.0,
 ) -> GeometricMetrics:
-    """Kamera acisi tahmini, boy/mesafe bagimsiz oranlar ve ergonomik eklem acilari."""
+    """Camera angle estimate, height/distance-independent ratios and ergonomic joint angles."""
     if len(image_landmarks) < 27:
         return GeometricMetrics(
             pose_valid=False,
             camera_view="unknown",
             camera_angle_deg=None,
-            camera_view_label="KAMERA BEKLENIYOR",
+            camera_view_label="WAITING FOR CAMERA",
             dominant_side="unknown",
             facing_sign=0.0,
             neck_angle_deg=None,
@@ -422,7 +422,7 @@ def compute_geometric_metrics(
             torso_length_px=None,
             shoulder_to_torso_ratio=None,
             body_visibility_pct=0.0,
-            visibility_status="ALGILANMADI",
+            visibility_status="NOT DETECTED",
         )
 
     dominant = _choose_dominant_side(image_landmarks)
@@ -440,7 +440,7 @@ def compute_geometric_metrics(
         nominal_shoulder_to_torso_ratio,
     )
 
-    # Kullanici zorunlu mod secmediyse otomatik tahmin edilen aciyi kullan
+    # Use the automatically estimated angle unless the user forced a mode
     if camera_mode == "side_90":
         camera_angle_deg = max(side_view_min_deg, est_angle_deg)
     elif camera_mode == "diagonal_45":
@@ -458,7 +458,7 @@ def compute_geometric_metrics(
     rs = image_landmarks[idx.RIGHT_SHOULDER]
     both_shoulders_vis = min(ls.visibility, rs.visibility) >= min_visibility
 
-    # Boy/mesafe bagimsiz omuz gorunurlugu kontrolu (fallback: normalize ekran genisligi)
+    # Height/distance-independent shoulder visibility check (fallback: normalized screen width)
     if sh_torso_ratio is not None:
         frontal_shoulders_clear = both_shoulders_vis and sh_torso_ratio >= 0.28
     else:
@@ -496,7 +496,7 @@ def compute_geometric_metrics(
                 visibility_status=vis_status,
             )
 
-    # Yan Profil (90 deg) veya 2B sagital hesaplama
+    # Side view (90 deg) or 2D sagittal calculation
     if dominant == "left":
         ear_i, shoulder_i, hip_i, knee_i = (
             idx.LEFT_EAR, idx.LEFT_SHOULDER, idx.LEFT_HIP, idx.LEFT_KNEE

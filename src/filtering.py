@@ -1,4 +1,4 @@
-"""Sinyal yumusatma (EMA) ve gercek zamanli durus ihlali sureklilik sayaci."""
+"""Signal smoothing (EMA) and real-time posture violation duration counter."""
 
 from dataclasses import dataclass
 import math
@@ -6,7 +6,7 @@ from typing import Optional
 
 
 class EMAFilter:
-    """Eksik kare, bayatlama (stale) ve baslangic kosulu korumali EMA filtresi."""
+    """EMA filter protected against missing frames, staleness and initial conditions."""
 
     def __init__(self, alpha: float = 0.20, max_stale_frames: int = 10) -> None:
         if not 0.0 < alpha <= 1.0:
@@ -27,7 +27,7 @@ class EMAFilter:
         self._missed_frames = 0
 
     def update(self, measurement: Optional[float]) -> Optional[float]:
-        """Yeni olcum None/NaN ise sinirli sure korur; asilirsa bayat durumu temizler."""
+        """Holds the value for a limited time when the new measurement is None/NaN, then clears the stale state."""
         if measurement is None or not math.isfinite(measurement):
             self._missed_frames += 1
             if self._missed_frames > self.max_stale_frames:
@@ -52,7 +52,7 @@ class DurationStatus:
 
 
 class TimeWindowTracker:
-    """FPS'ten bagimsiz, kisa gurultu toleransli (grace period) sureklilik sayaci."""
+    """FPS-independent duration counter that tolerates short noise (grace period)."""
 
     def __init__(self, threshold_sec: float = 10.0, grace_period_sec: float = 0.50) -> None:
         if threshold_sec <= 0.0:
@@ -71,7 +71,7 @@ class TimeWindowTracker:
         self._current_label = "OK"
 
     def update(self, is_bad: bool, label: str, now_sec: float) -> DurationStatus:
-        """Verilen monotonic zaman damgasina gore ihlal suresini gunceller."""
+        """Updates the violation duration using the given monotonic timestamp."""
         if is_bad:
             if self._violation_start is None:
                 self._violation_start = now_sec
@@ -87,7 +87,7 @@ class TimeWindowTracker:
                 violation_label=self._current_label,
             )
 
-        # Gecici 1-2 karelik gurultude sayaci hemen sifirlamamak icin grace period kontrolu
+        # Grace period so that 1-2 noisy frames do not reset the counter immediately
         if self._violation_start is not None and self._last_bad_time is not None:
             since_last_bad = now_sec - self._last_bad_time
             if since_last_bad <= self.grace_period_sec:

@@ -1,7 +1,7 @@
-"""MediaPipe PoseLandmarker (Tasks API) sarmalayicisi.
+"""MediaPipe PoseLandmarker (Tasks API) wrapper.
 
-KVKK / Mahremiyet kisiti geregi tum goruntu kareleri yalnizca RAM uzerinde islenir;
-disk veya aga hicbir goruntu/video kaydi yapilmaz.
+For privacy (KVKK), all video frames are processed in RAM only;
+no image or video is written to disk or sent over the network.
 """
 
 from dataclasses import dataclass
@@ -42,7 +42,7 @@ class PoseDetectionResult:
 
 
 def ensure_pose_model(model_path: Optional[Path] = None) -> Path:
-    """Model dosyasi yoksa resmi MediaPipe deposundan indirir."""
+    """Downloads the model file from the official MediaPipe repository if it is missing."""
     target = model_path or (MODELS_DIR / DEFAULT_MODEL_FILENAME)
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +68,7 @@ def _to_landmark_list(raw_landmarks: Sequence) -> List[LandmarkPoint]:
 
 
 class PoseDetector:
-    """CPU uzerinde gercek zamanli 33 eklem noktasi cikarici (VIDEO modu)."""
+    """Real-time 33-keypoint extractor on the CPU (VIDEO mode)."""
 
     def __init__(
         self,
@@ -101,7 +101,7 @@ class PoseDetector:
         return cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
 
     def detect(self, frame_bgr: np.ndarray) -> PoseDetectionResult:
-        """Tek bir BGR kareyi RAM icinde isler ve 2B + 3B world landmarklari dondurur."""
+        """Processes one BGR frame in RAM and returns 2D + 3D world landmarks."""
         t0 = time.perf_counter()
         rgb = np.ascontiguousarray(self._preprocess_to_rgb(frame_bgr))
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)

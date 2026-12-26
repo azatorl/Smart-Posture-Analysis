@@ -1,10 +1,10 @@
-"""Basınç (8×FSR) + kamera açıları füzyon motoru.
+"""Fusion engine for pressure (8x FSR) + camera angles.
 
-Qt'ye bağımlı değildir; Durus_Analizi/src modüllerini kullanır:
+Does not depend on Qt; uses the src/ modules:
   - sensor_fusion.PressureReading / compute_pressure_features / PressureSignalProcessor
-  - classifier.HybridPostureClassifier (kural matrisi + models/posture_rf.joblib)
-  - calibration.PostureCalibrator (3 sn kişisel dik oturuş kalibrasyonu)
-  - alerts.AlertManager (kötü duruş süre sayacı)
+  - classifier.HybridPostureClassifier (rule matrix + models/posture_rf.joblib)
+  - calibration.PostureCalibrator (3 s personal upright-sitting calibration)
+  - alerts.AlertManager (bad-posture duration counter)
 """
 from __future__ import annotations
 
@@ -30,22 +30,22 @@ from src.sensor_fusion import (                                        # noqa: E
 
 CLASS_ORDER = ("OK", "TEXT_NECK", "HUNCH", "ASYMMETRIC", "SLOUCH")
 LABEL_TR = {
-    "OK": "İdeal Oturuş (Balanced)",
-    "TEXT_NECK": "Boyun Öne Eğikliği (Text Neck)",
-    "HUNCH": "Kamburluk (Hunch / Forward Lean)",
-    "ASYMMETRIC": "Asimetrik Oturuş (Lean Left / Right)",
-    "SLOUCH": "Kaykılma (Slouched / Reclined)",
-    "EMPTY": "Koltuk boş / kullanıcı yok",
+    "OK": "Balanced sitting",
+    "TEXT_NECK": "Text neck",
+    "HUNCH": "Hunched / forward lean",
+    "ASYMMETRIC": "Asymmetric (lean left / right)",
+    "SLOUCH": "Slouched / reclined",
+    "EMPTY": "Seat empty / no user",
 }
 CAL_FILE = DATA_DIR / "calibration_profile.json"
 MODEL_FILE = MODELS_DIR / "posture_rf.joblib"
 
 
 def map_to_fusion(norm: Dict[str, float], raw: Dict[str, float]) -> Tuple[Dict[str, float], bool]:
-    """8 FSR (0–1) → sensor_fusion'ın 6 kanalı (0–100).
+    """8 FSRs (0-1) -> the 6 channels of sensor_fusion (0-100).
 
     S1=rl, S2=rr, S3=fl, S4=fr; back_upper=(B1+B2)/2;
-    back_lower: B4 takılı değilse (ham mV == 0) yalnızca B3, takılıysa (B3+B4)/2.
+    back_lower: only B3 if B4 is not fitted (raw mV == 0), otherwise (B3+B4)/2.
     """
     b4_fitted = float(raw.get("B4", 0.0)) > 0.0
     lower = (norm["B3"] + norm["B4"]) / 2.0 if b4_fitted else norm["B3"]
@@ -63,7 +63,7 @@ class FusionResult:
     key: str = "EMPTY"
     label_tr: str = LABEL_TR["EMPTY"]
     confidence: float = 0.0            # 0..1
-    severity: int = 0                  # 0 ideal/boş, 1 hafif risk, 2 kötü duruş
+    severity: int = 0                  # 0 ideal/empty, 1 slight risk, 2 bad posture
     source: str = "-"
     reason: str = ""
     probs: Dict[str, float] = field(default_factory=lambda: {k: 0.0 for k in CLASS_ORDER})
@@ -92,10 +92,10 @@ class FusionEngine:
         if MODEL_FILE.exists():
             try:
                 self.clf.load_model(MODEL_FILE)
-            except Exception as exc:  # sklearn sürüm uyumsuzluğu vb.
-                self.model_error = f"RF model yüklenemedi: {exc}"
+            except Exception as exc:  # sklearn version mismatch etc.
+                self.model_error = f"Could not load RF model: {exc}"
         else:
-            self.model_error = f"RF model bulunamadı: {MODEL_FILE}"
+            self.model_error = f"RF model not found: {MODEL_FILE}"
         self.calibrator = PostureCalibrator(
             duration_sec=3.0,
             target_neck_center_deg=self.th.calibrated_neck_center_deg,
@@ -120,7 +120,7 @@ class FusionEngine:
         self.calibrator.start(now)
 
     def update(self, now, norm, raw, geom) -> FusionResult:
-        """norm/raw: dashboard sözlükleri veya None (basınç yok/bayat); geom: GeometricMetrics veya None."""
+        """norm/raw: dashboard dicts or None (no pressure / stale); geom: GeometricMetrics or None."""
         reading, b4 = None, False
         if norm is not None:
             ch, b4 = map_to_fusion(norm, raw)
@@ -160,17 +160,17 @@ class FusionEngine:
 
         try:
             d = self.clf.predict(neck, torso, sh, feats, have_pose)
-        except Exception as exc:  # ML hata verirse yalnızca kural matrisi
-            self.model_error = f"ML hatası, kural matrisine düşüldü: {exc}"
+        except Exception as exc:  # if ML fails, use the rule matrix only
+            self.model_error = f"ML error, using rules only: {exc}"
             self.clf.ml_pipeline = None
             d = self.clf.predict(neck, torso, sh, feats, have_pose)
 
-        # Kamera yokken proje kural matrisi SLOUCH üretemez (gövde açısı gerekir). Eski dashboard'daki
-        # "sırt yükü yüksek + ön koltuk hafif" sezgisini yalnızca basınç modunda yedek kural olarak koru.
+        # Without a camera the rule matrix cannot produce SLOUCH (it needs the torso angle). Keep the old dashboard's
+        # "high back load + light front seat" heuristic as a backup rule in pressure-only mode.
         if (not have_pose and feats is not None and feats.seat_occupied and d.severity < 2
                 and feats.back_to_seat_ratio >= 0.85 and feats.front_back_ratio <= 0.35):
             d = ClassificationDecision("SLOUCH", 2, 0.75, "pressure_rule",
-                                       "Kaykilma tahmini (Basinc: sirt yuku yuksek)", d.feature_vector)
+                                       "Slouch estimate (pressure: high backrest load)", d.feature_vector)
 
         probs = self._probs(d)
         if d.label == "EMPTY":
@@ -217,7 +217,7 @@ class FusionEngine:
 
     @staticmethod
     def _blend(probs: Dict[str, float], key: str, conf: float) -> Dict[str, float]:
-        """Seçilen sınıfa kararın güvenini verir, kalanı ML olasılıklarıyla orantılı dağıtır."""
+        """Gives the chosen class the decision confidence and splits the rest in proportion to the ML probabilities."""
         rest = {k: v for k, v in probs.items() if k != key}
         s = sum(rest.values())
         out = {k: ((v / s) if s > 1e-9 else 1.0 / len(rest)) * (1.0 - conf) for k, v in rest.items()}

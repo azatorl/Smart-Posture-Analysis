@@ -1,4 +1,4 @@
-"""EMA filtresi, kalibrasyon (kilo dinamik esikleme) ve sureklilik sayaci testleri."""
+"""Tests for the EMA filter, calibration (weight-dynamic thresholding) and duration counter."""
 
 import pytest
 
@@ -43,7 +43,7 @@ def test_time_window_tracker_triggers_at_10s_and_survives_brief_glitch():
 
 
 def test_calibration_aligns_personal_baseline_and_scales_occupancy_by_weight():
-    # 45 kg hafif kullanici (oturma basinci ~ 44)
+    # 45 kg light user (seat pressure ~ 44)
     cal_light = PostureCalibrator(duration_sec=3.0, base_min_occupied_total=15.0, dynamic_occupancy_fraction=0.25)
     cal_light.start(now_sec=10.0)
     cal_light.feed(11.0, 12.0, 92.0, 2.0, seat_pressure=44.0)
@@ -52,8 +52,8 @@ def test_calibration_aligns_personal_baseline_and_scales_occupancy_by_weight():
     assert prof_light.ref_seat_pressure == pytest.approx(44.0)
     assert cal_light.dynamic_occupied_threshold() == pytest.approx(11.0)
 
-    # 115 kg agir kullanici (oturma basinci ~ 260) -> dinamik esik = 65.0
-    # Koltuga 30 birimlik canta/ceket birakildiginda BOS algilanir
+    # 115 kg heavy user (seat pressure ~ 260) -> dynamic threshold = 65.0
+    # A 30-unit bag/jacket left on the seat is detected as EMPTY
     cal_heavy = PostureCalibrator(duration_sec=3.0, base_min_occupied_total=15.0, dynamic_occupancy_fraction=0.25)
     cal_heavy.start(now_sec=10.0)
     cal_heavy.feed(11.0, 6.0, 95.0, 0.0, seat_pressure=260.0)

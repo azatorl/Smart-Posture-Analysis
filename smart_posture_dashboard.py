@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Smart Posture Dashboard v2 — ESP32 + 8×FSR406 (mV, USB Serial) + MediaPipe Pose + RF füzyonu.
+"""Smart Posture Dashboard v2: ESP32 + 8x FSR406 (mV, USB serial) + MediaPipe Pose + RF fusion.
 
-Donanım (USB aşağı bakarken):
-  Koltuk:  S1=GPIO32 (Arka-Sol)  S2=GPIO33 (Arka-Sağ)  S3=GPIO34 (Ön-Sol)  S4=GPIO35 (Ön-Sağ)
-  Sırt:    B1=GPIO4 (Üst-Sol)    B2=GPIO13 (Üst-Sağ)   B3=GPIO14 (Alt-Sol) B4=GPIO27 (Alt-Sağ, opsiyonel)
-Beklenen satır (115200 baud, mV):
+Hardware (with USB facing down):
+  Seat:  S1=GPIO32 (rear-left)   S2=GPIO33 (rear-right)   S3=GPIO34 (front-left)  S4=GPIO35 (front-right)
+  Back:  B1=GPIO4 (upper-left)   B2=GPIO13 (upper-right)  B3=GPIO14 (lower-left)  B4=GPIO27 (lower-right, optional)
+Expected line (115200 baud, mV):
   {"S1":120,"S2":130,"S3":90,"S4":100,"B1":210,"B2":205,"B3":198,"B4":0}
 
-Korunanlar: Capture low / Capture high / Reset, USB port taraması, CSV kaydı, demo senaryoları.
-Yeni: perspektifli sandalye + yumuşak ısı alanı + basınç merkezi (CoP), kamera (QThread), füzyon, uyarı halkası.
+Kept: Capture low / Capture high / Reset, USB port scan, CSV logging, demo scenarios.
+New: perspective chair + soft heat field + center of pressure (CoP), camera (QThread), fusion, alert ring.
 """
 import sys
 import json
@@ -45,7 +45,7 @@ ZONE_DESC = {
     "S1": "Seat Rear-L", "S2": "Seat Rear-R", "S3": "Seat Front-L", "S4": "Seat Front-R",
     "B1": "Back Upper-L", "B2": "Back Upper-R", "B3": "Back Lower-L", "B4": "Back Lower-R",
 }
-# ESP32 analogReadMilliVolts(): boşta ~150 mV, oturuşta ~2500 mV
+# ESP32 analogReadMilliVolts(): ~150 mV idle, ~2500 mV when sat on
 DEFAULT_CAL = {s: {"min": 150.0, "max": 2500.0} for s in SENSORS}
 
 OK_C, WARN_C, BAD_C, MUTE_C = "#15803d", "#b45309", "#dc2626", "#5b6778"
@@ -72,7 +72,7 @@ QProgressBar::chunk { background:#5eead4; border-radius:6px; }
 """
 
 
-# ----------------------------------------------------------------- yardımcılar
+# ----------------------------------------------------------------- helpers
 def normalized(value, cal):
     lo, hi = float(cal.get("min", 150.0)), float(cal.get("max", 2500.0))
     if hi <= lo:
@@ -81,14 +81,14 @@ def normalized(value, cal):
 
 
 def lateral_sums(v, b4_fitted):
-    """Sol/sağ toplam. B4 takılı değilse simetri bozulmasın diye eşi olan B3 de dışarıda bırakılır."""
+    """Left/right totals. If B4 is not fitted, its partner B3 is left out too so symmetry is not skewed."""
     left = v["S1"] + v["S3"] + v["B1"] + (v["B3"] if b4_fitted else 0.0)
     right = v["S2"] + v["S4"] + v["B2"] + (v["B4"] if b4_fitted else 0.0)
     return left, right
 
 
 def classify(v, b4_fitted=True):
-    """Yalnızca basınçtan sezgisel ipucu (eski dashboard mantığı, B4 yokluğuna duyarlı)."""
+    """Heuristic hint from pressure only (old dashboard logic, aware of a missing B4)."""
     seat = [v[s] for s in SEAT_SENSORS]
     back = [v[s] for s in BACK_SENSORS]
     seat_sum, back_sum = sum(seat), sum(back)
@@ -136,7 +136,7 @@ def rounded_poly(pts, r):
     return path
 
 
-# ------------------------------------------------------------------ seri okuyucu
+# ------------------------------------------------------------------ serial reader
 class SerialReader(QThread):
     data_received = pyqtSignal(dict)
     status = pyqtSignal(str)
@@ -205,13 +205,13 @@ class SerialReader(QThread):
         self.wait(1500)
 
 
-# ---------------------------------------------------------------- sandalye widget'ı
+# ---------------------------------------------------------------- chair widget
 from chair_3d import Chair3D, HINT
 
 
 class ChairWidget(QWidget):
-    """Önden görünen beyaz ergonomik ofis koltuğu: başlık, file sırtlık, minder, kolçaklar, gaz pistonu, yıldız ayak.
-    Isı: sensör başına radyal gradyan (sırt/koltuk şekline kırpılı). Veri yoksa sensörler kesikli halka + '—' gösterir."""
+    """White ergonomic office chair seen from the front: headrest, mesh backrest, cushion, armrests, gas lift, star base.
+    Heat: radial gradient per sensor (clipped to the back/seat shape). Without data, sensors show a dashed ring and '—'."""
     LW, LH = 360.0, 580.0
     POS = {"B1": (148, 100), "B2": (252, 100), "B3": (148, 190), "B4": (252, 190),
            "S1": (138, 346), "S2": (262, 346), "S3": (116, 404), "S4": (284, 404)}
@@ -267,12 +267,12 @@ class ChairWidget(QWidget):
         p.scale(s, s)
         p.translate(-20, 0)
 
-        # zemin gölgesi
+        # floor shadow
         g = QRadialGradient(200, 530, 175)
         g.setColorAt(0, QColor(30, 41, 59, 80)); g.setColorAt(1, QColor(30, 41, 59, 0))
         p.setPen(Qt.NoPen); p.setBrush(g); p.drawEllipse(QPointF(200, 530), 178, 20)
 
-        # yıldız ayak (arkadan öne), tekerlekler
+        # star base (back to front), wheels
         for x, y in ((70, 512), (330, 512), (112, 536), (288, 536), (200, 546)):
             p.setPen(QPen(QColor("#9aa6b5"), 13, Qt.SolidLine, Qt.RoundCap)); p.drawLine(QPointF(200, 490), QPointF(x, y - 8))
             p.setPen(QPen(QColor("#e3e8ef"), 6, Qt.SolidLine, Qt.RoundCap)); p.drawLine(QPointF(200, 488), QPointF(x, y - 10))
@@ -284,7 +284,7 @@ class ChairWidget(QWidget):
         p.drawEllipse(QPointF(200, 492), 20, 9)
         p.setBrush(QColor("#b4bdc9")); p.drawRoundedRect(QRectF(164, 430, 72, 20), 6, 6)
 
-        # kolçaklar (pad + eğri destek)
+        # armrests (pad + curved support)
         for side in (-1, 1):
             px = 22 if side < 0 else 352
             cx = px + 13
@@ -297,20 +297,20 @@ class ChairWidget(QWidget):
             p.drawRoundedRect(QRectF(px, 316, 26, 90), 10, 10)
             p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 200)); p.drawRoundedRect(QRectF(px + 4, 322, 5, 70), 2.5, 2.5)
 
-        # sırt–koltuk omurga braketi
+        # back-to-seat spine bracket
         p.setPen(QPen(QColor("#aab4c1"), 1)); p.setBrush(self._hgrad(184, 216, [(0, "#aab4c1"), (0.5, "#f1f4f8"), (1, "#aab4c1")]))
         p.drawRoundedRect(QRectF(184, 256, 32, 70), 8, 8)
 
         back_path, mesh_path, seat_path = rounded_poly(self.BACK, 46), rounded_poly(self.MESH, 38), rounded_poly(self.SEAT, 30)
 
-        # koltuk minderi: kalınlık + üst yüzey
+        # seat cushion: thickness + top surface
         p.setPen(Qt.NoPen)
         p.save(); p.translate(0, 14); p.setBrush(QColor("#c3ccd8")); p.drawPath(seat_path); p.restore()
         p.save(); p.translate(0, 7); p.setBrush(QColor("#dbe1ea")); p.drawPath(seat_path); p.restore()
         p.setBrush(self._vgrad(314, 438, "#ffffff", "#eef2f6")); p.setPen(QPen(QColor("#c4cdd9"), 1.5)); p.drawPath(seat_path)
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#d9e0e9"), 1, Qt.DashLine)); p.drawPath(rounded_poly([(102, 324), (298, 324), (338, 428), (62, 428)], 22))
 
-        # sırtlık: başlık, çerçeve, file
+        # backrest: headrest, frame, mesh
         p.setPen(QPen(QColor("#c4cdd9"), 1.5)); p.setBrush(self._vgrad(4, 34, "#ffffff", "#e9edf3"))
         p.drawRoundedRect(QRectF(146, 4, 108, 34), 15, 15)
         p.setPen(Qt.NoPen)
@@ -318,7 +318,7 @@ class ChairWidget(QWidget):
         p.setBrush(self._hgrad(86, 314, [(0, "#e6ebf1"), (0.5, "#ffffff"), (1, "#e6ebf1")])); p.setPen(QPen(QColor("#c4cdd9"), 1.5)); p.drawPath(back_path)
         p.setBrush(QColor("#e7ecf2")); p.setPen(QPen(QColor("#d0d8e2"), 1.5)); p.drawPath(mesh_path)
 
-        # file dokusu + bel desteği + ısı alanları
+        # mesh texture + lumbar support + heat fields
         for path, names, is_back in ((mesh_path, BACK_SENSORS, True), (seat_path, SEAT_SENSORS, False)):
             p.save(); p.setClipPath(path)
             if is_back:
@@ -344,7 +344,7 @@ class ChairWidget(QWidget):
             p.restore()
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255, 255, 255, 160), 1.2)); p.drawPath(seat_path)
 
-        # basınç merkezi (CoP)
+        # center of pressure (CoP)
         pts = list(self.trail)
         for i, (x, y) in enumerate(pts[:-1]):
             p.setPen(Qt.NoPen); p.setBrush(QColor(29, 78, 216, int(20 + 110 * i / max(1, len(pts))))); p.drawEllipse(QPointF(x, y), 3, 3)
@@ -353,7 +353,7 @@ class ChairWidget(QWidget):
             p.setPen(QPen(QColor("#1d4ed8"), 2)); p.setBrush(QColor(255, 255, 255, 120)); p.drawEllipse(QPointF(x, y), 11, 11)
             p.drawLine(QPointF(x - 17, y), QPointF(x + 17, y)); p.drawLine(QPointF(x, y - 17), QPointF(x, y + 17))
 
-        # sensör rozetleri
+        # sensor badges
         for sname, (x, y) in self.POS.items():
             v, mv = self.values.get(sname, 0.0), self.raw_mv.get(sname, 0.0)
             absent = sname == "B4" and not self.b4
@@ -376,12 +376,12 @@ class ChairWidget(QWidget):
             else:
                 p.drawText(QRectF(x + 26, y - 7, 54, 14), Qt.AlignLeft | Qt.AlignVCenter, lab)
 
-        # bölüm etiketleri
+        # section labels
         f = QFont(self.font()); f.setPointSizeF(8); f.setBold(True); p.setFont(f); p.setPen(QColor("#475467"))
         p.drawText(QRectF(22, 46, 70, 30), Qt.AlignLeft | Qt.AlignTop, "BACKREST\nB1–B4")
         p.drawText(QRectF(22, 276, 70, 30), Qt.AlignLeft | Qt.AlignTop, "SEAT\nS1–S4")
 
-        # durum bandı: veri yok / tümü sıfır
+        # status band: no data / all zero
         note = None
         if not self.live:
             note = "NO SENSOR DATA"
@@ -394,7 +394,7 @@ class ChairWidget(QWidget):
             p.setPen(QPen(QColor("#b6c2d1"), 1.2)); p.setBrush(QColor(255, 255, 255, 245)); p.drawRoundedRect(r, 14, 14)
             p.setPen(QColor("#334155")); p.drawText(r, Qt.AlignCenter, note)
 
-        # renk skalası
+        # color scale
         lg = QLinearGradient(110, 0, 290, 0)
         for stop, col in STOPS:
             lg.setColorAt(stop, QColor(*col))
@@ -407,7 +407,7 @@ class ChairWidget(QWidget):
 
 
 class RingGauge(QWidget):
-    """Kötü duruş geri sayım halkası."""
+    """Bad-posture countdown ring."""
     def __init__(self):
         super().__init__()
         self.setFixedSize(118, 118)
@@ -432,10 +432,10 @@ class RingGauge(QWidget):
 
 
 class ClassBars(QWidget):
-    """5 duruş sınıfı için olasılık çubukları."""
+    """Probability bars for the 5 posture classes."""
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(5 * 38 + 4)
+        self.setFixedHeight(5 * 38 + 4)
         self.probs, self.active, self.col = {k: 0.0 for k in CLASS_ORDER}, "EMPTY", MUTE_C
 
     def set(self, probs, active, col):
@@ -458,7 +458,7 @@ class ClassBars(QWidget):
 
 
 class LevelBar(QWidget):
-    """Sensör tablosu için basınç çubuğu: dolgu rengi ısı skalasıyla aynı, yüzde metni yanında."""
+    """Pressure bar for the sensor table: fill color matches the heat scale, percentage text beside it."""
     def __init__(self):
         super().__init__()
         self.setFixedHeight(20)
@@ -542,7 +542,7 @@ class Dashboard(QMainWindow):
         header.addWidget(self.mode_chip); header.addSpacing(6); header.addWidget(self.status)
         outer.addLayout(header)
 
-        # kontrol çubuğu
+        # control bar
         controls = self.card(); c = QHBoxLayout(controls); c.setContentsMargins(16, 10, 16, 10); c.setSpacing(10)
         c.addWidget(QLabel("Serial port")); self.port = QComboBox(); c.addWidget(self.port)
         refresh = QPushButton("Refresh"); refresh.setObjectName("secondary"); refresh.clicked.connect(self._refresh_ports); c.addWidget(refresh)
@@ -561,7 +561,7 @@ class Dashboard(QMainWindow):
 
         row = QHBoxLayout(); row.setSpacing(14)
 
-        # sol: füzyon sonucu
+        # left: fusion result
         mid = self.card(); mv = self.vbox(mid, 10)
         mv.addWidget(self.cap("FUSION POSTURE  ·  PRESSURE + CAMERA"))
         self.posture = QLabel("Waiting for data"); self.posture.setWordWrap(True)
@@ -583,7 +583,7 @@ class Dashboard(QMainWindow):
         mv.addStretch()
         row.addWidget(mid, 3)
 
-        # orta: sandalye (ana görsel)
+        # center: chair (main visual)
         center = self.card(); cv_ = self.vbox(center, 8)
         top = QHBoxLayout(); top.addWidget(self.cap("CHAIR PRESSURE MAP")); top.addStretch()
         self.live_chip = QLabel(""); top.addWidget(self.live_chip); cv_.addLayout(top)
@@ -596,7 +596,7 @@ class Dashboard(QMainWindow):
         self.totals = QLabel(""); self.totals.setObjectName("muted"); self.totals.setAlignment(Qt.AlignCenter); cv_.addWidget(self.totals)
         row.addWidget(center, 3)
 
-        # sağ: kamera
+        # right: camera
         right = self.card(); rv = self.vbox(right, 8)
         rv.addWidget(self.cap("VISION & POSE MODEL"))
         cr = QHBoxLayout(); cr.setSpacing(8)
@@ -619,7 +619,7 @@ class Dashboard(QMainWindow):
         row.addWidget(right, 4)
         outer.addLayout(row, 1)
 
-        # alt: sensör tablosu + kalibrasyon
+        # bottom: sensor table + calibration
         bottom = QHBoxLayout(); bottom.setSpacing(14)
         panel = self.card(); grid = QGridLayout(panel); grid.setContentsMargins(16, 12, 16, 12)
         grid.setHorizontalSpacing(14); grid.setVerticalSpacing(5)
@@ -665,7 +665,7 @@ class Dashboard(QMainWindow):
         self.vision_label.setStyleSheet("background:#f1f5f9; color:#475467; border:2px dashed #b6c2d1; border-radius:12px; font-size:14px;")
 
     def _set_live(self, live):
-        """Basınç verisi var/yok durumunu sandalye, rozet ve tabloda açıkça gösterir."""
+        """Shows clearly on the chair, badges and table whether pressure data is present."""
         if live == self._live:
             return
         self._live = live
@@ -681,7 +681,7 @@ class Dashboard(QMainWindow):
             self.totals.setText("No sensor data · connect ESP32 or choose a Demo scenario")
             self.balance_text.setText("No data")
 
-    # ---------------------------------------------------------------- seri / demo
+    # ---------------------------------------------------------------- serial / demo
     def _refresh_ports(self):
         current = self.port.currentText()
         self.port.clear()
@@ -738,10 +738,10 @@ class Dashboard(QMainWindow):
             base.update({"S1": 0.88 + wave, "S2": 0.15, "S3": 0.25, "S4": 0.30})
         vals = {s: max(0.0, min(1.0, base[s])) for s in SENSORS}
         raw = {s: round(self.cal[s]["min"] + vals[s] * (self.cal[s]["max"] - self.cal[s]["min"])) for s in SENSORS}
-        raw["B4"] = 0.0                                      # demo'da B4 takılı değil (firmware ile aynı)
+        raw["B4"] = 0.0                                      # B4 is not fitted in the demo (same as the firmware)
         return vals, raw
 
-    # ---------------------------------------------------------------- kamera
+    # ---------------------------------------------------------------- camera
     def _toggle_camera(self):
         if self.cam:
             self._stop_camera(); return
@@ -805,7 +805,7 @@ class Dashboard(QMainWindow):
         self.engine.start_pose_calibration(time.monotonic())
         self.pose_cal_lbl.setText("Hold an upright posture…")
 
-    # ---------------------------------------------------------------- döngü
+    # ---------------------------------------------------------------- loop
     def _tick(self):
         now = time.monotonic()
         self._n += 1
@@ -855,10 +855,10 @@ class Dashboard(QMainWindow):
         self.posture.setText(f"{icon}  {r.label_tr}")
         self.posture.setStyleSheet(f"font-size:22px; font-weight:700; color:{col};")
         cue = classify(self.values, self._b4_fitted())[0] if fresh else "no pressure data"
-        side = {"left": "sol", "right": "sağ"}.get(r.heavy_side, "")
-        extra = f" ({side} yük)" if r.key == "ASYMMETRIC" and side else ""
+        side = {"left": "left", "right": "right"}.get(r.heavy_side, "")
+        extra = f" ({side} load)" if r.key == "ASYMMETRIC" and side else ""
         self.explanation.setText(
-            f"Güven %{r.confidence * 100:.0f} · kaynak: {r.source}{extra}\n{r.reason}\nPressure cue: {cue}")
+            f"Confidence {r.confidence * 100:.0f}% · source: {r.source}{extra}\n{r.reason}\nPressure cue: {cue}")
         self.bars.set(r.probs, r.key, col)
         fmt = lambda v: "—" if v is None else f"{v:.1f}°"
         self.ang_lbl["neck"].setText(fmt(r.neck)); self.ang_lbl["torso"].setText(fmt(r.torso))
@@ -871,7 +871,7 @@ class Dashboard(QMainWindow):
         if r.alert:
             bg = "#fecaca" if self._blink else "#fee2e2"
             self.alert_banner.setStyleSheet(base + f"background:{bg}; color:#991b1b; border:1px solid #f87171;")
-            self.alert_banner.setText(f"⚠  Poor posture for over {th:.0f} s: {r.label_tr}")
+            self.alert_banner.setText(f"⚠  Over {th:.0f} s: {r.label_tr}")
         elif r.bad_progress > 0:
             self.alert_banner.setStyleSheet(base + "background:#fef3c7; color:#92400e; border:1px solid #fcd34d;")
             self.alert_banner.setText(f"▲  Poor posture detected — alert in {max(0.0, th - r.bad_elapsed):.0f} s")
@@ -884,7 +884,7 @@ class Dashboard(QMainWindow):
         elif r.calibrated and self.pose_cal_lbl.text().startswith(("Hold", "Calibrating")):
             self.pose_cal_lbl.setText("Pose calibration saved")
 
-    # ---------------------------------------------------------------- kalibrasyon (korundu)
+    # ---------------------------------------------------------------- calibration (kept)
     def _capture_cal(self, key):
         if self.demo_kind != "Off":
             self.cal_status.setText("Switch Demo to Off before calibrating with live sensors."); return
@@ -904,7 +904,7 @@ class Dashboard(QMainWindow):
         self.engine.reset_smoothing()
         self._receive(dict(self.raw))
 
-    # ---------------------------------------------------------------- CSV (eski sütunlar + yeni)
+    # ---------------------------------------------------------------- CSV (old columns + new)
     CSV_EXTRA = ["cam_active", "cam_view", "neck_deg", "torso_deg", "shoulder_tilt_deg", "fusion_mode",
                  "fusion_class", "fusion_label_tr", "confidence_pct", "severity", "source",
                  "p_OK", "p_TEXT_NECK", "p_HUNCH", "p_ASYMMETRIC", "p_SLOUCH", "bad_elapsed_s", "alert_active"]

@@ -1,4 +1,4 @@
-"""IP3 Fonksiyonel Test, Kilo/Boy Bagimsiz Sentetik Veri ML Karsilastirma ve CPU Gecikme Olcum Betigi."""
+"""IP3 functional test, weight/height-independent synthetic data ML comparison and CPU latency benchmark."""
 
 from pathlib import Path
 import sys
@@ -56,7 +56,7 @@ def run_ml_comparison() -> Path:
     )
 
     models = create_ml_models(random_state=42)
-    print(f"=== IP3 Kilo/Boy Bagimsiz Sentetik ML Karsilastirmasi (Test N={len(y_test)}) ===")
+    print(f"=== Synthetic-data ML comparison (Test N={len(y_test)}) ===")
 
     rf_model = None
     for name, pipe in models.items():
@@ -69,9 +69,9 @@ def run_ml_comparison() -> Path:
         print(f"- {name:14s} | Acc: {acc:.4f} | Prec: {prec:.4f} | Rec: {rec:.4f} | F1: {f1:.4f}")
         if name == "random_forest":
             rf_model = pipe
-            print("\nRandom Forest Detayli Sinif Raporu:")
+            print("\nRandom Forest class report:")
             print(classification_report(y_test, preds, digits=4))
-            print("Confusion Matrix (satir=gercek, sutun=tahmin):")
+            print("Confusion Matrix (rows=true, columns=predicted):")
             print(POSTURE_CLASSES)
             print(confusion_matrix(y_test, preds, labels=list(POSTURE_CLASSES)))
 
@@ -108,10 +108,10 @@ def run_latency_benchmark(model_path: Path, n_frames: int = 50) -> None:
     mean_ms = float(np.mean(arr))
     p95_ms = float(np.percentile(arr, 95))
     est_fps = 1000.0 / max(mean_ms, 1e-3)
-    print("\n=== Gercek Zamanlilik Kisiti Benchmark (1280x720, CPU) ===")
-    print(f"Ortalama Uctan Uca Gecikme: {mean_ms:.2f} ms (Hedef: < 100 ms)")
-    print(f"P95 Gecikme               : {p95_ms:.2f} ms")
-    print(f"Teorik Islem Kapasitesi   : {est_fps:.1f} FPS (Hedef: 15-30 FPS)")
+    print("\n=== Real-time benchmark (1280x720, CPU) ===")
+    print(f"Mean end-to-end latency: {mean_ms:.2f} ms (target: < 100 ms)")
+    print(f"P95 latency            : {p95_ms:.2f} ms")
+    print(f"Theoretical throughput : {est_fps:.1f} FPS (target: 15-30 FPS)")
 
 
 if __name__ == "__main__":

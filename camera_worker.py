@@ -1,4 +1,4 @@
-"""Kamera + MediaPipe Pose iş parçacığı. Kamera yoksa/hata olursa çökmez, yalnızca durum mesajı yollar."""
+"""Camera + MediaPipe Pose worker thread. A missing camera or an error does not crash the app; it only sends a status message."""
 from __future__ import annotations
 
 import sys
@@ -13,14 +13,14 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# (kulak, omuz, kalça, diz) — sol / sağ zincir
+# (ear, shoulder, hip, knee): left / right chain
 CHAINS = {"left": (7, 11, 23, 25), "right": (8, 12, 24, 26)}
 COL = {"left": (255, 200, 60), "right": (60, 160, 255)}   # BGR
 MIN_VIS = 0.5
 
 
 def draw_overlay(frame, lms, geom):
-    """Kulak–omuz–kalça(–diz) iskeletini ve boyun/gövde açılarını BGR kare üzerine çizer."""
+    """Draws the ear-shoulder-hip(-knee) skeleton and the neck/torso angles on a BGR frame."""
     h, w = frame.shape[:2]
     if not lms:
         return
@@ -38,7 +38,7 @@ def draw_overlay(frame, lms, geom):
                 cv2.circle(frame, px(i), 6, COL[side], 2, cv2.LINE_AA)
     if vis(0):
         cv2.circle(frame, px(0), 5, (120, 255, 180), -1, cv2.LINE_AA)
-    # açı etiketleri baskın tarafın omuz / kalçasına
+    # angle labels go to the shoulder / hip of the dominant side
     side = geom.dominant_side if geom.dominant_side in CHAINS else "left"
     _, sh, hip, _ = CHAINS[side]
     for text, idx, val in (("Neck", sh, geom.neck_angle_deg), ("Torso", hip, geom.torso_angle_deg)):
@@ -58,7 +58,7 @@ class CameraWorker(QThread):
     def __init__(self, index: int = 0, camera_mode: str = "auto", mirror: bool = False, max_width: int = 640):
         super().__init__()
         self.index = index
-        self.camera_mode = camera_mode      # GUI'den canlı değiştirilebilir
+        self.camera_mode = camera_mode      # can be changed live from the GUI
         self.mirror = mirror
         self.max_width = max_width
         self._stop = False
@@ -76,7 +76,7 @@ class CameraWorker(QThread):
         self._detector = PoseDetector(use_clahe=self._cfg.use_clahe)
 
     def process(self, frame):
-        """BGR kare → (QImage, GeometricMetrics, inference_ms)."""
+        """BGR frame -> (QImage, GeometricMetrics, inference_ms)."""
         if self.mirror:
             frame = cv2.flip(frame, 1)
         h0, w0 = frame.shape[:2]
@@ -108,7 +108,7 @@ class CameraWorker(QThread):
                 cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-                for _ in range(15):          # ilk kare gelene kadar bekle
+                for _ in range(15):          # wait until the first frame arrives
                     ok, fr = cap.read()
                     if ok and fr is not None:
                         return cap
@@ -120,14 +120,14 @@ class CameraWorker(QThread):
         try:
             self._load()
         except Exception as exc:
-            self.status.emit(f"Vision modülleri yüklenemedi: {exc}")
+            self.status.emit(f"Could not load vision modules: {exc}")
             return
         cap = self._open()
         if cap is None:
-            self.status.emit(f"Camera {self.index} açılamadı / bağlı değil — yalnızca basınç modu")
+            self.status.emit(f"Camera {self.index} could not be opened or is not connected: pressure-only mode")
             self._detector.close()
             return
-        self.status.emit(f"Camera {self.index} çalışıyor")
+        self.status.emit(f"Camera {self.index} running")
         fps, last, fails, n = 0.0, time.monotonic(), 0, 0
         try:
             while not self._stop:
@@ -135,7 +135,7 @@ class CameraWorker(QThread):
                 if not ok or frame is None:
                     fails += 1
                     if fails > 30:
-                        self.status.emit("Kamera akışı koptu — yalnızca basınç modu")
+                        self.status.emit("Camera stream lost: pressure-only mode")
                         break
                     time.sleep(0.03)
                     continue
@@ -148,9 +148,9 @@ class CameraWorker(QThread):
                 last = now
                 n += 1
                 if n % 30 == 0:
-                    self.status.emit(f"Camera {self.index} · {fps:.0f} FPS · {inf_ms:.0f} ms çıkarım")
+                    self.status.emit(f"Camera {self.index} · {fps:.0f} FPS · {inf_ms:.0f} ms inference")
         except Exception as exc:
-            self.status.emit(f"Kamera hatası: {exc}")
+            self.status.emit(f"Camera error: {exc}")
         finally:
             cap.release()
             try:

@@ -1,4 +1,4 @@
-"""Hibrit karar motoru, kilo bagimsiz siniflandirma, uyari yonetimi ve ML pipeline testleri."""
+"""Tests for the hybrid decision engine, weight-independent classification, alert management and ML pipeline."""
 
 import numpy as np
 
@@ -21,7 +21,7 @@ def test_rule_matrix_covers_all_torso_angles_without_gaps():
     assert d_82.label == "RISKY" and d_82.severity == 1
     assert d_112.label == "RISKY" and d_112.severity == 1
 
-    # Dik oturus (85-110) tam yesil (OK) olmali; 88 deg yanlislikla sari olmamali
+    # Upright sitting (85-110) must be fully green (OK); 88 deg must not be yellow by mistake
     assert evaluate_rule_matrix(8.0, 88.0, None, p_ideal, pose_valid=True).label == "OK"
     assert evaluate_rule_matrix(8.0, 96.0, None, p_ideal, pose_valid=True).label == "OK"
     assert evaluate_rule_matrix(10.0, 75.0, None, p_ideal, pose_valid=True).label == "HUNCH"

@@ -1,4 +1,4 @@
-"""3 saniyelik kisisel dik oturus kalibrasyonu ve dinamik kilo/doluluk esikleme."""
+"""3-second personal upright-sitting calibration and dynamic weight/occupancy thresholding."""
 
 from dataclasses import dataclass
 import json
@@ -43,7 +43,7 @@ class CalibrationProfile:
 
 
 class PostureCalibrator:
-    """Kullanicinin ilk 3 saniyelik dik oturus acilarini ve oturma agirligini referans alir."""
+    """Takes the user's upright angles and sitting weight from the first 3 seconds as the reference."""
 
     def __init__(
         self,
@@ -85,7 +85,7 @@ class PostureCalibrator:
         return min(1.0, max(0.0, (now_sec - self._start_time) / self.duration_sec))
 
     def dynamic_occupied_threshold(self) -> float:
-        """Kalibrasyondaki oturma agirligina gore koltuk doluluk esigini dinamik olcekler."""
+        """Scales the seat occupancy threshold according to the sitting weight seen during calibration."""
         if self.profile is None or self.profile.ref_seat_pressure is None:
             return self.base_min_occupied_total
         return max(5.0, self.profile.ref_seat_pressure * self.dynamic_occupancy_fraction)
@@ -98,7 +98,7 @@ class PostureCalibrator:
         shoulder_tilt_deg: Optional[float] = None,
         seat_pressure: Optional[float] = None,
     ) -> Optional[CalibrationProfile]:
-        """Kalibrasyon sureci aciksa aci ve oturma basinci orneklerini toplar; sure dolunca finalize eder."""
+        """While calibrating, collects angle and seat pressure samples; finalizes when the time is up."""
         if not self._active or self._start_time is None:
             return None
 
@@ -157,7 +157,7 @@ class PostureCalibrator:
         torso_deg: Optional[float],
         shoulder_tilt_deg: Optional[float],
     ) -> tuple[Optional[float], Optional[float], Optional[float]]:
-        """Ham acilari kullanicinin kalibre edilmis referans merkezine hizalar."""
+        """Aligns raw angles to the user's calibrated reference center."""
         if self.profile is None:
             return neck_deg, torso_deg, shoulder_tilt_deg
 

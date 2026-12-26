@@ -1,4 +1,4 @@
-"""Basinc sensoru JSON parse, sifira bolme ve kilo bagimsiz oran testleri."""
+"""Tests for pressure sensor JSON parsing, divide-by-zero and weight-independent ratios."""
 
 import pytest
 
@@ -22,7 +22,7 @@ def test_asymmetry_index_zero_division_protection_when_empty():
 
 
 def test_weight_independence_45kg_vs_115kg_preserves_all_ratios():
-    """45 kg (0.45x) ve 115 kg (1.80x) kisilerin ayni durus oransal ozellikleri ozdes olmalidir."""
+    """The same posture ratios must be identical for 45 kg (0.45x) and 115 kg (1.80x) people."""
     r_45 = MockSensorProvider("ideal", weight_scale=0.45).read_latest(1.0)
     r_115 = MockSensorProvider("ideal", weight_scale=1.80).read_latest(1.0)
 
@@ -34,7 +34,7 @@ def test_weight_independence_45kg_vs_115kg_preserves_all_ratios():
     assert f_45.asymmetry_index == pytest.approx(f_115.asymmetry_index, abs=1e-5)
     assert f_45.front_back_ratio == pytest.approx(f_115.front_back_ratio, abs=1e-5)
 
-    # Kamburlukta mutlak sirt basinci yerine bagil sirt/oturma orani yakalamali (< 0.08)
+    # Hunching must be caught by the relative back/seat ratio (< 0.08), not absolute back pressure
     hunch_115 = compute_pressure_features(
         MockSensorProvider("hunch", weight_scale=1.80).read_latest(2.0),
         min_occupied_total=60.0,
@@ -76,7 +76,7 @@ def test_parse_sensor_line_csv_and_nested_adc_autoscale():
     assert r_csv4.fl == pytest.approx(25.0)
     assert r_csv4.back_upper == 0.0
 
-    # 2) 6 sutun CSV (ESP32 12-bit ADC 0..4095 otomatik olcekleme)
+    # 2) 6-column CSV (ESP32 12-bit ADC 0..4095 auto scaling)
     r_csv6 = parse_sensor_line("2047.5, 2047.5, 4095, 0, 1023.75, 2047.5", now_sec=2.0)
     assert r_csv6 is not None
     assert r_csv6.fl == pytest.approx(50.0, abs=0.1)
@@ -84,14 +84,14 @@ def test_parse_sensor_line_csv_and_nested_adc_autoscale():
     assert r_csv6.rr == pytest.approx(0.0, abs=0.1)
     assert r_csv6.back_upper == pytest.approx(25.0, abs=0.1)
 
-    # 3) unit alani yazilmamis ic-ice 12-bit ADC JSON otomatik olcekleme
+    # 3) Auto scaling of nested 12-bit ADC JSON without a unit field
     nested_adc = '{"seat":{"fl":2047.5,"fr":2047.5,"rl":4095,"rr":4095},"back":{"upper":0,"lower":2047.5}}'
     r_nested = parse_sensor_line(nested_adc, now_sec=3.0)
     assert r_nested is not None
     assert r_nested.fl == pytest.approx(50.0, abs=0.1)
     assert r_nested.rl == pytest.approx(100.0, abs=0.1)
 
-    # 4) Gecersiz CSV satirlari cokmemeli
+    # 4) Invalid CSV lines must not crash
     assert parse_sensor_line("10, 20, 30") is None
     assert parse_sensor_line("10, abc, 30, 40") is None
     assert parse_sensor_line("nan, 10, 20, 30") is None
@@ -100,18 +100,18 @@ def test_parse_sensor_line_csv_and_nested_adc_autoscale():
 def test_pressure_signal_processor_tare_and_ema_smoothing(tmp_path):
     proc = PressureSignalProcessor(ema_alpha=0.50)
 
-    # Bos minder uzerindeki 6.0 on-yukunu (tare) sifirla
+    # Zero out the 6.0 preload (tare) of the empty cushion
     preload = PressureReading(6.0, 5.0, 8.0, 7.0, 2.0, 3.0, timestamp_sec=1.0, source="serial")
     proc.set_tare(preload)
     assert proc.has_tare is True
 
-    # Sadece minder on-yuku varken okuma ~0'a dusmeli
+    # With only the cushion preload, the reading should drop to ~0
     r_empty_after = proc.process(preload)
     assert r_empty_after is not None
     assert r_empty_after.total_seat_pressure == pytest.approx(0.0)
 
-    # 40.0 birim gercek yuk bindiginde tare dusulup ilk gecerli ornekle EMA baslatilmali
-    # (clear sonrasi taze EMA ile test)
+    # When a real 40.0 load is applied, EMA starts with the first valid sample after subtracting tare
+    # (tested with a fresh EMA after clear)
     tare_path = tmp_path / "sensor_tare.json"
     proc.save_tare(tare_path)
     proc2 = PressureSignalProcessor(ema_alpha=0.50)
@@ -122,7 +122,7 @@ def test_pressure_signal_processor_tare_and_ema_smoothing(tmp_path):
     assert first_loaded.fl == pytest.approx(40.0)
     assert first_loaded.back_lower == pytest.approx(20.0)
 
-    # Ikinci okumada EMA (0.5 * yeni + 0.5 * eski) calismali
+    # On the second reading EMA (0.5 * new + 0.5 * old) must apply
     second_loaded = proc2.process(PressureReading(66.0, 45.0, 48.0, 47.0, 22.0, 23.0, timestamp_sec=2.1))
     assert second_loaded is not None
     assert second_loaded.fl == pytest.approx(50.0)

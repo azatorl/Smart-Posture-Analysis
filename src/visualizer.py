@@ -1,4 +1,4 @@
-"""OpenCV T-iskelet, kafa cemberi, bakis oku, vucut silueti ve telemetri HUD gorsellestiricisi."""
+"""OpenCV T-skeleton, head circle, gaze arrow, body silhouette and telemetry HUD visualizer."""
 
 import math
 from typing import List, Optional, Sequence, Tuple
@@ -29,7 +29,7 @@ CRITICAL_INDICES = (
     idx.RIGHT_KNEE,
 )
 
-# OpenCV BGR renkleri
+# OpenCV BGR colors
 COLOR_GREEN = (60, 205, 85)
 COLOR_YELLOW = (0, 205, 255)
 COLOR_RED = (55, 55, 240)
@@ -113,7 +113,7 @@ def _blend_filled_rect(
     color: Tuple[int, int, int],
     alpha: float,
 ) -> None:
-    """Tum kareyi kopyalamadan yalnizca hedef dikdortgen ROI uzerinde alfa harmanlama yapar."""
+    """Alpha-blends only the target rectangle (ROI) without copying the whole frame."""
     h, w = frame.shape[:2]
     rx1 = max(0, min(w, int(x1)))
     ry1 = max(0, min(h, int(y1)))
@@ -128,9 +128,9 @@ def _blend_filled_rect(
 
 
 def _visibility_box_color(vis_status: str) -> Tuple[int, int, int]:
-    if vis_status == "NET":
+    if vis_status == "CLEAR":
         return COLOR_GREEN
-    if vis_status == "KISMI":
+    if vis_status == "PARTIAL":
         return COLOR_YELLOW
     return COLOR_RED
 
@@ -142,11 +142,11 @@ def draw_t_skeleton_and_silhouette(
     min_visibility: float = 0.60,
     accent_color: Tuple[int, int, int] = COLOR_GREEN,
 ) -> None:
-    """Yari saydam govde silueti, kesikli algilama cercevesi, T-iskelet ve kafa cemberi cizer."""
+    """Draws the translucent torso silhouette, dashed detection box, T-skeleton and head circle."""
     h, w = frame.shape[:2]
 
     if not landmarks or not metrics.pose_valid:
-        # Vucut algilanmadiysa ortada rehber cerceve goster
+        # Show a guide box in the middle if no body is detected
         pad_x, pad_y = int(w * 0.25), int(h * 0.14)
         _draw_dashed_rect(frame, (pad_x, pad_y), (w - pad_x, h - pad_y), COLOR_RED, thickness=2)
         cv2.rectangle(frame, (pad_x, max(6, pad_y - 24)), (pad_x + 310, pad_y), COLOR_RED, -1)
@@ -201,7 +201,7 @@ def draw_t_skeleton_and_silhouette(
         else:
             scale_px = 160.0
 
-    # Kafa merkezi ve boy/mesafe ile orantili kafa cemberi yaricapi
+    # Head center and head circle radius proportional to height/distance
     head_center: Optional[Tuple[int, int]] = None
     if le_vis and re_vis:
         le_pt, re_pt = _to_int_pt(le, w, h), _to_int_pt(re, w, h)
@@ -228,7 +228,7 @@ def draw_t_skeleton_and_silhouette(
 
     head_radius = int(max(14, min(68, round(0.22 * scale_px))))
 
-    # 1. Yari saydam govde silueti poligonu
+    # 1. Translucent torso silhouette polygon
     poly_pts: Optional[np.ndarray] = None
     if ls_pt and rs_pt and lh_pt and rh_pt and abs(ls_pt[0] - rs_pt[0]) > 14:
         poly_pts = np.array([ls_pt, rs_pt, rh_pt, lh_pt], dtype=np.int32)
@@ -258,7 +258,7 @@ def draw_t_skeleton_and_silhouette(
             cv2.addWeighted(sil_overlay, 0.22, roi, 0.78, 0, roi)
         cv2.polylines(frame, [poly_pts], True, accent_color, 1, cv2.LINE_AA)
 
-    # 2. Kalcadan yukari cikan kesikli gri dikey referans ekseni
+    # 2. Dashed gray vertical reference axis going up from the hip
     if mid_hip is not None:
         ref_top_y = max(12, int(round(mid_hip[1] - 1.35 * scale_px)))
         _draw_dashed_line(frame, mid_hip, (mid_hip[0], ref_top_y), COLOR_GRAY, thickness=2, dash_len=9, gap_len=7)
@@ -274,7 +274,7 @@ def draw_t_skeleton_and_silhouette(
             gap_len=7,
         )
 
-    # 3. T-Seklinde Iskelet: Omurga dikey hatti + Sol/Sag omuz yatay hatti
+    # 3. T-shaped skeleton: vertical spine line + horizontal left/right shoulder line
     if mid_hip is not None and mid_shoulder is not None:
         cv2.line(frame, mid_hip, mid_shoulder, accent_color, 4, cv2.LINE_AA)
 
@@ -294,13 +294,13 @@ def draw_t_skeleton_and_silhouette(
     if lh_pt and rh_pt and math.hypot(lh_pt[0] - rh_pt[0], lh_pt[1] - rh_pt[1]) > 14.0:
         cv2.line(frame, lh_pt, rh_pt, accent_color, 2, cv2.LINE_AA)
 
-    # Gorunur diz baglantilari (varsa oturma acisini gosterir)
+    # Visible knee connections (show the sitting angle when present)
     for hip_i, knee_i in ((idx.LEFT_HIP, idx.LEFT_KNEE), (idx.RIGHT_HIP, idx.RIGHT_KNEE)):
         hp, kn = landmarks[hip_i], landmarks[knee_i]
         if hp.visibility >= min_visibility and kn.visibility >= min_visibility:
             cv2.line(frame, _to_int_pt(hp, w, h), _to_int_pt(kn, w, h), accent_color, 2, cv2.LINE_AA)
 
-    # 4. Boyun cizgisi, yuvarlak kafa cemberi ve burun yonune bakis oku
+    # 4. Neck line, round head circle and gaze arrow toward the nose
     if mid_shoulder is not None and head_center is not None:
         cv2.line(frame, mid_shoulder, head_center, accent_color, 3, cv2.LINE_AA)
 
@@ -314,8 +314,8 @@ def draw_t_skeleton_and_silhouette(
             gy = n_pt[1] - head_center[1]
             g_len = math.hypot(gx, gy)
             min_arrow_offset = max(10.0, head_radius * 0.42)
-            # On bakista burun neredeyse kafa merkezinin ustundedir; kucuk piksel titresimini
-            # dev oka buyutmemek icin yalniz belirgin yanal/dikey yonde ok ciz, yoksa sabit nisan noktasi goster.
+            # In front view the nose is almost on the head center; to avoid turning tiny pixel jitter
+            # into a huge arrow, draw it only for clear sideways/vertical direction, otherwise a fixed reticle.
             if g_len >= min_arrow_offset or (metrics.camera_view == "side_90" and g_len > 6.0):
                 arrow_len = max(min(head_radius * 1.45, g_len * 1.25), head_radius * 0.95)
                 end_pt = (
@@ -327,13 +327,13 @@ def draw_t_skeleton_and_silhouette(
                 cv2.circle(frame, n_pt, 5, COLOR_CYAN, -1, cv2.LINE_AA)
                 cv2.circle(frame, n_pt, 9, COLOR_CYAN, 1, cv2.LINE_AA)
 
-    # Kritik eklem noktalari
+    # Key joint points
     for pt in (ls_pt, rs_pt, lh_pt, rh_pt, mid_shoulder, mid_hip):
         if pt is not None:
             cv2.circle(frame, pt, 5, COLOR_WHITE, -1, cv2.LINE_AA)
             cv2.circle(frame, pt, 5, accent_color, 2, cv2.LINE_AA)
 
-    # 5. Vucut etrafinda kesikli algilama cercevesi ("VUCUT ALGILANDI (%...)")
+    # 5. Dashed detection box around the body ("BODY DETECTED (%...)")
     xs: List[int] = []
     ys: List[int] = []
     for i in CRITICAL_INDICES:
@@ -354,7 +354,7 @@ def draw_t_skeleton_and_silhouette(
         y2 = min(h - 6, max(ys) + pad)
         box_col = _visibility_box_color(metrics.visibility_status)
         _draw_dashed_rect(frame, (x1, y1), (x2, y2), box_col, thickness=2, dash_len=12, gap_len=8)
-        tag = f"VUCUT ALGILANDI (%{metrics.body_visibility_pct:.0f} {metrics.visibility_status})"
+        tag = f"BODY DETECTED ({metrics.body_visibility_pct:.0f}% {metrics.visibility_status})"
         (tw, _), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.46, 1)
         tag_w = min(w - x1 - 4, tw + 14)
         cv2.rectangle(frame, (x1, max(4, y1 - 24)), (x1 + tag_w, y1), box_col, -1)
@@ -376,7 +376,7 @@ def draw_pressure_heatmap(
     features: Optional[PressureFeatures],
     sensor_status: Optional[str] = None,
 ) -> None:
-    """Sag alt koseye 2x2 minder + sirtlik basinc isi haritasi ve kilo bagimsiz oranlari cizer."""
+    """Draws the 2x2 seat + backrest pressure heat map and weight-independent ratios in the bottom-right corner."""
     h, w = frame.shape[:2]
     panel_w, panel_h = 228, 174
     x0 = max(10, w - panel_w - 14)
@@ -386,12 +386,12 @@ def draw_pressure_heatmap(
     cv2.rectangle(frame, (x0, y0), (x0 + panel_w, y0 + panel_h), (85, 88, 98), 1)
 
     cv2.putText(
-        frame, "KOLTUK BASINC HARITASI", (x0 + 10, y0 + 20),
+        frame, "SEAT PRESSURE MAP", (x0 + 10, y0 + 20),
         cv2.FONT_HERSHEY_SIMPLEX, 0.42, COLOR_WHITE, 1, cv2.LINE_AA
     )
 
     if reading is None:
-        msg = sensor_status[:24] if sensor_status else "Sensor: Devre Disi"
+        msg = sensor_status[:24] if sensor_status else "Sensor: disabled"
         cv2.putText(
             frame, msg, (x0 + 14, y0 + 90),
             cv2.FONT_HERSHEY_SIMPLEX, 0.42, COLOR_GRAY, 1, cv2.LINE_AA
@@ -417,12 +417,12 @@ def draw_pressure_heatmap(
 
     ai_val = features.asymmetry_index if features else 0.0
     bs_val = features.back_to_seat_ratio if features else 0.0
-    occ_txt = "DOLU" if (features and features.seat_occupied) else "BOS"
+    occ_txt = "OCCUPIED" if (features and features.seat_occupied) else "EMPTY"
     cv2.putText(
-        frame, f"AI:{ai_val:.2f} | Sirt/Ot:{bs_val:.2f} | {occ_txt}",
+        frame, f"AI:{ai_val:.2f} | Back/Seat:{bs_val:.2f} | {occ_txt}",
         (x0 + 10, y0 + 140), cv2.FONT_HERSHEY_SIMPLEX, 0.37, COLOR_WHITE, 1, cv2.LINE_AA
     )
-    src_txt = sensor_status if sensor_status else f"Kaynak: {reading.source}"
+    src_txt = sensor_status if sensor_status else f"Source: {reading.source}"
     cv2.putText(
         frame, src_txt[:30],
         (x0 + 10, y0 + 160), cv2.FONT_HERSHEY_SIMPLEX, 0.35, COLOR_GRAY, 1, cv2.LINE_AA
@@ -448,7 +448,7 @@ def render_hud(
     pressure_features: Optional[PressureFeatures],
     sensor_status: Optional[str] = None,
 ) -> np.ndarray:
-    """Ana goruntu uzerine T-iskelet, siluet ve telemetri panellerini cizer."""
+    """Draws the T-skeleton, silhouette and telemetry panels on the main image."""
     out = frame.copy()
     accent = _status_color(decision, duration.triggered_alert)
 
@@ -456,15 +456,15 @@ def render_hud(
         out, landmarks, metrics, min_visibility=min_visibility, accent_color=accent
     )
 
-    # Sol ust bilgi paneli
+    # Top-left info panel
     panel_w, panel_h = 420, 232
     _blend_filled_rect(out, 10, 10, 10 + panel_w, 10 + panel_h, COLOR_DARK_BG, 0.80)
     cv2.rectangle(out, (10, 10), (10 + panel_w, 10 + panel_h), accent, 2)
 
     neck_str = f"{neck_filtered:+.1f} deg" if neck_filtered is not None else "N/A"
     torso_str = f"{torso_filtered:.1f} deg ({metrics.torso_reference})" if torso_filtered is not None else "N/A"
-    sh_str = f"{shoulder_filtered:.1f} deg" if shoulder_filtered is not None else "N/A (Yan Mod)"
-    cal_str = "AKTIF" if calibrated else ("SURUYOR..." if cal_progress > 0 else "YOK (c)")
+    sh_str = f"{shoulder_filtered:.1f} deg" if shoulder_filtered is not None else "N/A (side view)"
+    cal_str = "ON" if calibrated else ("RUNNING..." if cal_progress > 0 else "OFF (c)")
     vis_col = _visibility_box_color(metrics.visibility_status)
     ratio_str = (
         f"{metrics.shoulder_to_torso_ratio:.2f}"
@@ -473,19 +473,19 @@ def render_hud(
     )
 
     lines = [
-        (f"DURUM: {decision.label} ({decision.source})", accent, 0.56),
-        (f"Aciklama: {decision.reason_tr[:46]}", COLOR_WHITE, 0.41),
-        (f"Kamera Acisi: {metrics.camera_view_label}", COLOR_CYAN, 0.45),
+        (f"STATE: {decision.label} ({decision.source})", accent, 0.56),
+        (f"Reason: {decision.reason_tr[:46]}", COLOR_WHITE, 0.41),
+        (f"Camera view: {metrics.camera_view_label}", COLOR_CYAN, 0.45),
         (
-            f"Vucut Gorunum: {metrics.visibility_status} (%{metrics.body_visibility_pct:.0f}) | O/G Orani: {ratio_str}",
+            f"Visibility: {metrics.visibility_status} ({metrics.body_visibility_pct:.0f}%) | S/T ratio: {ratio_str}",
             vis_col,
             0.42,
         ),
-        (f"Boyun Acisi  : {neck_str}", COLOR_WHITE, 0.44),
-        (f"Govde Acisi  : {torso_str}", COLOR_WHITE, 0.44),
-        (f"Omuz Simetri : {sh_str} | Kalib: {cal_str}", COLOR_GRAY, 0.40),
+        (f"Neck angle   : {neck_str}", COLOR_WHITE, 0.44),
+        (f"Torso angle  : {torso_str}", COLOR_WHITE, 0.44),
+        (f"Shoulder tilt: {sh_str} | Calib: {cal_str}", COLOR_GRAY, 0.40),
         (
-            f"FPS: {fps:.1f} | Gecikme: {latency_ms:.1f} ms | Skor: %{stats.ergonomic_score_pct:.0f}",
+            f"FPS: {fps:.1f} | Latency: {latency_ms:.1f} ms | Score: {stats.ergonomic_score_pct:.0f}%",
             COLOR_WHITE,
             0.41,
         ),
@@ -496,7 +496,7 @@ def render_hud(
         cv2.putText(out, text, (20, y_pos), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
         y_pos += 25
 
-    # Ihlal sureklilik ilerleme cubugu
+    # Violation duration progress bar
     if duration.active_violation:
         bar_x, bar_y, bar_w, bar_h = 14, panel_h + 20, 410, 16
         cv2.rectangle(out, (bar_x, bar_y), (bar_x + bar_w, bar_y + bar_h), (48, 50, 56), -1)
@@ -505,7 +505,7 @@ def render_hud(
         cv2.rectangle(out, (bar_x, bar_y), (bar_x + fill_w, bar_y + bar_h), bar_col, -1)
         cv2.putText(
             out,
-            f"Ihlal Suresi: {duration.elapsed_sec:.1f}s ({'UYARI AKTIF!' if duration.triggered_alert else 'izleniyor'})",
+            f"Bad posture: {duration.elapsed_sec:.1f}s ({'ALERT!' if duration.triggered_alert else 'monitoring'})",
             (bar_x, bar_y + 32),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.45,
@@ -514,14 +514,14 @@ def render_hud(
             cv2.LINE_AA,
         )
 
-    # Kalibrasyon ilerleme cubugu
+    # Calibration progress bar
     if cal_progress > 0.0:
         cal_y = panel_h + 62
         cv2.rectangle(out, (14, cal_y), (424, cal_y + 14), (48, 50, 56), -1)
         cv2.rectangle(out, (14, cal_y), (14 + int(410 * cal_progress), cal_y + 14), COLOR_GREEN, -1)
         cv2.putText(
             out,
-            f"Dik Oturun - Kalibrasyon %{int(cal_progress * 100)}",
+            f"Sit upright - calibrating {int(cal_progress * 100)}%",
             (14, cal_y + 30),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.44,
@@ -534,7 +534,7 @@ def render_hud(
 
     cv2.putText(
         out,
-        "Tus: [q] Cikis | [c] Kalibrasyon | [t] Sifirla | [1-7] Senaryo | [w] Kilo | [m] Sensor | [v] Kamera",
+        "Keys: [q] Quit | [c] Calibrate | [t] Tare | [1-7] Scenario | [w] Weight | [m] Sensor | [v] Camera",
         (12, out.shape[0] - 12),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.37,

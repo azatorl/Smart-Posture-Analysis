@@ -1,4 +1,4 @@
-"""T-iskelet HUD gorsellestirme ve PoseDetector entegrasyon smoke testleri."""
+"""T-skeleton HUD visualization and PoseDetector integration smoke tests."""
 
 import numpy as np
 
@@ -14,7 +14,7 @@ from src.visualizer import render_hud
 def test_visualizer_renders_t_skeleton_for_diagonal_and_side_and_empty():
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
-    # 1) Capraz modda (iki omuz + iki kalca gorunur) T-iskelet, siluet, kafa cemberi, bakis oku
+    # 1) Diagonal mode (both shoulders + both hips visible): T-skeleton, silhouette, head circle, gaze arrow
     lms_diag = [LandmarkPoint(0.5, 0.5, 0.0, 0.0) for _ in range(33)]
     for i, (x, y) in (
         (idx.NOSE, (0.56, 0.24)),
@@ -55,7 +55,7 @@ def test_visualizer_renders_t_skeleton_for_diagonal_and_side_and_empty():
     )
     assert out_diag.shape == (720, 1280, 3)
 
-    # 2) Algilama yokken bos cerceve hatasiz cizilmeli
+    # 2) With no detection, an empty box must be drawn without errors
     geom_empty = compute_geometric_metrics([], [], 1280, 720)
     out_empty = render_hud(
         frame=frame,
